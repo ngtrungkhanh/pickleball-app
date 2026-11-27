@@ -20,6 +20,7 @@ interface ZaloLogModalProps {
   onClose: () => void;
   players: PlayerCandidate[];
   initialClipboardText?: string;
+  existingMatches?: any[];
   onSuccess?: (savedCount: number) => void;
 }
 
@@ -28,18 +29,19 @@ export function ZaloLogModal({
   onClose,
   players,
   initialClipboardText = '',
+  existingMatches = [],
   onSuccess,
 }: ZaloLogModalProps) {
   const activePlayers = players.filter(p => p.active !== false && !p.deleted_at && p.id && p.name);
 
   const initialParse = initialClipboardText.trim()
-    ? parseZaloLog(initialClipboardText, activePlayers)
+    ? parseZaloLog(initialClipboardText, activePlayers, existingMatches)
     : null;
 
   const [rawText, setRawText] = useState(initialClipboardText);
   const [parsedMatches, setParsedMatches] = useState<ParsedZaloMatch[]>(initialParse?.matches || []);
   const [selectedMatchIds, setSelectedMatchIds] = useState<Set<string>>(
-    () => new Set(initialParse?.matches.map(m => m.tempId) || [])
+    () => new Set(initialParse?.matches.filter(m => !m.isDuplicate).map(m => m.tempId) || [])
   );
   const [ignoredCount, setIgnoredCount] = useState<number>(initialParse?.ignoredLines.length || 0);
   const [isPending, startTransition] = useTransition();
@@ -57,13 +59,13 @@ export function ZaloLogModal({
       return;
     }
 
-    const res = parseZaloLog(text, activePlayers);
+    const res = parseZaloLog(text, activePlayers, existingMatches);
     setParsedMatches(res.matches);
     setIgnoredCount(res.ignoredLines.length);
 
-    // Default select all matches
-    const validIds = new Set(res.matches.map(m => m.tempId));
-    setSelectedMatchIds(validIds);
+    // Default select only non-duplicate matches
+    const validNewIds = new Set(res.matches.filter(m => !m.isDuplicate).map(m => m.tempId));
+    setSelectedMatchIds(validNewIds);
 
     if (res.matches.length === 0) {
       setShowManualInput(true);
@@ -72,7 +74,7 @@ export function ZaloLogModal({
       setShowManualInput(false);
       setErrorMessage(null);
     }
-  }, [activePlayers]);
+  }, [activePlayers, existingMatches]);
 
   const handleManualAnalyze = () => {
     doParse(rawText);
@@ -164,6 +166,7 @@ export function ZaloLogModal({
   if (!isOpen) return null;
 
   const selectedCount = parsedMatches.filter(m => selectedMatchIds.has(m.tempId)).length;
+  const duplicateCount = parsedMatches.filter(m => m.isDuplicate).length;
 
   return (
     <PortalLayer>
@@ -198,7 +201,7 @@ export function ZaloLogModal({
                   </span>
                 </h2>
                 <p className="text-xs text-white/40 font-medium">
-                  Tự động lọc tỉ số, tên người chơi & bỏ qua tin nhắn trò chuyện
+                  Tự động lọc tỉ số, tên người chơi & chống trùng lặp thông minh
                 </p>
               </div>
             </div>
@@ -246,6 +249,9 @@ export function ZaloLogModal({
                 {parsedMatches.length > 0 && !showManualInput && (
                   <span className="text-white/60 font-medium">
                     Tìm thấy <b className="text-primary">{parsedMatches.length}</b> trận
+                    {duplicateCount > 0 && (
+                      <span className="text-amber-300 ml-1 font-bold">({duplicateCount} trận trùng đã bỏ chọn)</span>
+                    )}
                     {ignoredCount > 0 && <span className="text-white/40"> (bỏ qua {ignoredCount} dòng chat)</span>}
                   </span>
                 )}
@@ -300,11 +306,15 @@ export function ZaloLogModal({
                       key={match.tempId}
                       className={cn(
                         'p-4 rounded-2xl border transition-all space-y-3',
-                        isSelected
-                          ? match.isValid
-                            ? 'bg-white/[0.03] border-white/10'
-                            : 'bg-amber-500/[0.04] border-amber-500/30'
-                          : 'opacity-40 bg-white/[0.01] border-white/5'
+                        match.isDuplicate
+                          ? isSelected
+                            ? 'bg-amber-500/[0.08] border-amber-500/40'
+                            : 'bg-white/[0.01] border-white/5 opacity-50'
+                          : isSelected
+                            ? match.isValid
+                              ? 'bg-white/[0.03] border-white/10'
+                              : 'bg-amber-500/[0.04] border-amber-500/30'
+                            : 'opacity-40 bg-white/[0.01] border-white/5'
                       )}
                     >
                       {/* Match header info */}
@@ -321,6 +331,12 @@ export function ZaloLogModal({
                             <Clock className="w-3 h-3" />
                             {match.dateDisplay}
                           </span>
+                          {match.isDuplicate && (
+                            <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 text-[10px] font-black flex items-center gap-1">
+                              <AlertTriangle className="w-2.5 h-2.5" />
+                              Đã nhập trước đó
+                            </span>
+                          )}
                         </div>
                         <div className="flex items-center gap-2">
                           <span className="text-[11px] text-white/40 truncate max-w-[120px]">
@@ -336,6 +352,14 @@ export function ZaloLogModal({
                           </button>
                         </div>
                       </div>
+
+                      {/* Duplicate warning note */}
+                      {match.isDuplicate && (
+                        <div className="text-[11px] text-amber-300/80 bg-amber-500/10 px-2.5 py-1.5 rounded-lg border border-amber-500/20 flex items-center gap-2">
+                          <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-amber-400" />
+                          <span>{match.duplicateReason || 'Trận này đã tồn tại trong hệ thống. Tự động bỏ chọn để tránh nhập trùng.'}</span>
+                        </div>
+                      )}
 
                       {/* Score and Teams grid */}
                       <div className="grid grid-cols-1 sm:grid-cols-11 gap-2.5 items-center bg-black/30 p-2.5 rounded-xl border border-white/5">

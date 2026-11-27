@@ -19,6 +19,9 @@ export type ParsedZaloMatch = {
   isValid: boolean;
   validationError?: string;
   clientRequestId: string;
+  isDuplicate?: boolean;
+  duplicateReason?: string;
+  existingMatchId?: string;
 };
 
 export type ZaloLogParseResult = {
@@ -276,12 +279,64 @@ export function parseZaloTimestamp(dateStr: string, timeStr: string): { playedAt
   };
 }
 
+export function findDuplicateMatch(
+  candidate: Omit<ParsedZaloMatch, 'tempId' | 'isValid'>,
+  existingMatches: any[]
+): { isDuplicate: boolean; matchedMatchId?: string; reason?: string } {
+  if (!existingMatches || existingMatches.length === 0) {
+    return { isDuplicate: false };
+  }
+
+  const candWinTeam = [candidate.win1, candidate.win2].filter(Boolean).sort().join('|');
+  const candLoseTeam = [candidate.lose1, candidate.lose2].filter(Boolean).sort().join('|');
+  const candTime = new Date(candidate.playedAt).getTime();
+
+  for (const em of existingMatches) {
+    if (em.deleted_at) continue;
+
+    // 1. Check exact client_request_id
+    if (candidate.clientRequestId && em.client_request_id && candidate.clientRequestId === em.client_request_id) {
+      return {
+        isDuplicate: true,
+        matchedMatchId: String(em.id),
+        reason: `Trùng mã yêu cầu (${candidate.clientRequestId})`,
+      };
+    }
+
+    // 2. Check same teams and same score
+    const emWinTeam = [String(em.win_1 || ''), String(em.win_2 || '')].filter(Boolean).sort().join('|');
+    const emLoseTeam = [String(em.lose_1 || ''), String(em.lose_2 || '')].filter(Boolean).sort().join('|');
+
+    if (candWinTeam && candLoseTeam && candWinTeam === emWinTeam && candLoseTeam === emLoseTeam) {
+      const emWinScore = Number(em.win_score || 0);
+      const emLoseScore = Number(em.lose_score || 0);
+      if (emWinScore === candidate.winScore && emLoseScore === candidate.loseScore) {
+        // Check date closeness (within 12 hours of the same day)
+        if (em.date) {
+          const emTime = new Date(em.date).getTime();
+          const diffMinutes = Math.abs(candTime - emTime) / (60 * 1000);
+          if (diffMinutes <= 12 * 60) {
+            return {
+              isDuplicate: true,
+              matchedMatchId: String(em.id),
+              reason: `Đã có trận tương tự lúc ${new Date(em.date).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })} (${emWinScore}-${emLoseScore})`,
+            };
+          }
+        }
+      }
+    }
+  }
+
+  return { isDuplicate: false };
+}
+
 /**
  * Main parser: takes full raw Zalo chat transcript and extracts candidate matches.
  */
 export function parseZaloLog(
   rawLogText: string,
-  players: PlayerCandidate[]
+  players: PlayerCandidate[],
+  existingMatches: any[] = []
 ): ZaloLogParseResult {
   const lines = rawLogText.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
   const matches: ParsedZaloMatch[] = [];
@@ -331,11 +386,6 @@ export function parseZaloLog(
     }
 
     // Try finding two scores separated by space or hyphen
-    // Examples:
-    // "Hà khánh 11 8 nam chung" -> Team 1: "Hà khánh", 11, 8, Team 2: "nam chung"
-    // "Nam khánh 11 0 văn hà" -> Team 1: "Nam khánh", 11, 0, Team 2: "văn hà"
-    // "Hiếu chung 12 15 văn nam" -> Team 1: "Hiếu chung", 12, 15, Team 2: "văn nam"
-    // "Văn nam 15 - 8 khánh chung"
     const scoreMatch = content.match(rawScoreLineRegex);
     if (!scoreMatch) {
       ignoredLines.push({ line, reason: 'Không tìm thấy tỉ số trận đấu hợp lệ' });
@@ -397,6 +447,24 @@ export function parseZaloLog(
       }
     }
 
+    // Check duplicate against existing matches
+    const dupeCheck = findDuplicateMatch(
+      {
+        playedAt,
+        dateDisplay,
+        sender,
+        rawLine: line,
+        win1,
+        win2,
+        lose1,
+        lose2,
+        winScore,
+        loseScore,
+        clientRequestId,
+      },
+      existingMatches
+    );
+
     matchIndex++;
     matches.push({
       tempId: `ZALO_${Date.now()}_${matchIndex}`,
@@ -413,6 +481,9 @@ export function parseZaloLog(
       isValid: isComplete,
       validationError,
       clientRequestId,
+      isDuplicate: dupeCheck.isDuplicate,
+      duplicateReason: dupeCheck.reason,
+      existingMatchId: dupeCheck.matchedMatchId,
     });
   }
 

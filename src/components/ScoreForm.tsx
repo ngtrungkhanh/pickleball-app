@@ -400,6 +400,7 @@ export function ScoreForm({
 
   const [isZaloModalOpen, setIsZaloModalOpen] = useState(false);
   const [clipboardText, setClipboardText] = useState('');
+  const [cachedMatches, setCachedMatches] = useState<any[]>([]);
   const submitButtonRef = useRef<HTMLButtonElement>(null);
 
   const active: ScorePlayer[] = players
@@ -473,6 +474,12 @@ export function ScoreForm({
       }
     } catch {
       // Clipboard denied or empty
+    }
+    try {
+      const stored = await getLocalMatches();
+      setCachedMatches(stored || []);
+    } catch {
+      setCachedMatches([]);
     }
     setClipboardText(text || '');
     setIsZaloModalOpen(true);
@@ -882,6 +889,7 @@ export function ScoreForm({
           onClose={() => setIsZaloModalOpen(false)}
           players={active}
           initialClipboardText={clipboardText}
+          existingMatches={cachedMatches}
           onSuccess={() => {
             router.refresh();
             void getAppDataPartsAction(['matches', 'players', 'config']).then((res) => {

@@ -1431,6 +1431,7 @@ export async function addMatchesBatchAction(matches: BatchMatchInput[]) {
   const season = await getConfigValue('active_season', 'Season 1');
   const insertedMatches: any[] = [];
   let insertedCount = 0;
+  let skippedCount = 0;
 
   try {
     const txResult = await withTransaction(async (client) => {
@@ -1438,14 +1439,46 @@ export async function addMatchesBatchAction(matches: BatchMatchInput[]) {
         const m = matches[i];
         if (!m.win1 || !m.win2 || !m.lose1 || !m.lose2) continue;
 
-        // Skip if clientRequestId already exists
+        // 1. Skip if clientRequestId already exists
         if (m.clientRequestId) {
           const { rows: existing } = await client.sql`
             SELECT id FROM matches 
-            WHERE client_request_id = ${m.clientRequestId} 
+            WHERE client_request_id = ${m.clientRequestId} AND deleted_at IS NULL
             LIMIT 1
           `;
-          if (existing.length > 0) continue;
+          if (existing.length > 0) {
+            skippedCount++;
+            continue;
+          }
+        }
+
+        // 2. Skip if soft-duplicate exists (same teams & scores within 12 hours)
+        const currentWinTeam = normalizeTeam(m.win1, m.win2);
+        const currentLoseTeam = normalizeTeam(m.lose1, m.lose2);
+        const playedDate = m.playedAt ? new Date(m.playedAt) : new Date();
+        const startWindow = new Date(playedDate.getTime() - 12 * 60 * 60_000).toISOString();
+        const endWindow = new Date(playedDate.getTime() + 12 * 60 * 60_000).toISOString();
+
+        const { rows: nearMatches } = await client.sql`
+          SELECT win_1, win_2, lose_1, lose_2, win_score, lose_score
+          FROM matches
+          WHERE season = ${season}
+            AND deleted_at IS NULL
+            AND date BETWEEN ${startWindow} AND ${endWindow}
+            AND win_score = ${m.winScore}
+            AND lose_score = ${m.loseScore}
+          LIMIT 50
+        `;
+
+        const isDuplicate = nearMatches.some((row: any) => {
+          const wTeam = normalizeTeam(row.win_1, row.win_2);
+          const lTeam = normalizeTeam(row.lose_1, row.lose_2);
+          return wTeam === currentWinTeam && lTeam === currentLoseTeam;
+        });
+
+        if (isDuplicate) {
+          skippedCount++;
+          continue;
         }
 
         const id = `M${Date.now().toString(36).slice(-8)}${i}${Math.random().toString(36).slice(2, 4)}`.toUpperCase();
@@ -1469,7 +1502,7 @@ export async function addMatchesBatchAction(matches: BatchMatchInput[]) {
       }
 
       if (insertedCount === 0) {
-        return { count: 0, dataVersion: null as number | null };
+        return { count: 0, skippedCount, dataVersion: null as number | null };
       }
 
       // Bump version counter
@@ -1498,12 +1531,12 @@ export async function addMatchesBatchAction(matches: BatchMatchInput[]) {
         VALUES ('matches', 'reset', NULL, NULL, ${nextVersion})
       `;
 
-      return { count: insertedCount, dataVersion: nextVersion };
+      return { count: insertedCount, skippedCount, dataVersion: nextVersion };
     });
 
     if (txResult.count > 0 && txResult.dataVersion) {
       after(async () => {
-        await logAudit('ADD_MATCH_BATCH', `Imported ${txResult.count} matches via Zalo log`);
+        await logAudit('ADD_MATCH_BATCH', `Imported ${txResult.count} matches via Zalo log (${txResult.skippedCount} skipped duplicates)`);
         revalidateAfterWrite(['/', '/analysis']);
       });
     }
@@ -1512,6 +1545,7 @@ export async function addMatchesBatchAction(matches: BatchMatchInput[]) {
     return {
       success: true,
       count: txResult.count,
+      skippedCount: txResult.skippedCount,
       ...versions,
     };
   } catch (error: unknown) {

@@ -99,4 +99,51 @@ describe('Zalo Log Parser & Fuzzy Matching', () => {
     // Ignored conversation lines should be collected
     expect(result.ignoredLines.length).toBeGreaterThan(0);
   });
+
+  it('detects duplicate matches against existing matches', () => {
+    const rawChat = `
+[23/11/2026 17:24:19] Nam: Hà khánh 11 8 nam chung
+[23/11/2026 17:24:33] Nam: Nam khánh 11 0 văn hà
+[23/11/2026 18:00:00] Nam: Tùng chiến 11 9 văn nam
+`;
+    // Existing matches simulating DB
+    const existingMatches = [
+      {
+        id: 'M_EXISTING_1',
+        date: '2026-11-23T10:24:19.000Z',
+        client_request_id: 'CHAT-20261123-172419',
+        win_1: 'P007',
+        win_2: 'P001',
+        lose_1: 'P002',
+        lose_2: 'P005',
+        win_score: 11,
+        lose_score: 8,
+      },
+      {
+        id: 'M_EXISTING_2',
+        date: '2026-11-23T10:24:33.000Z',
+        win_1: 'P001', // Order of partners flipped (Khánh/Nam vs Nam/Khánh)
+        win_2: 'P002',
+        lose_1: 'P007', // Order of partners flipped (Hà/Văn vs Văn/Hà)
+        lose_2: 'P006',
+        win_score: 11,
+        lose_score: 0,
+      }
+    ];
+
+    const result = parseZaloLog(rawChat, mockPlayers, existingMatches);
+
+    expect(result.matches.length).toBe(3);
+
+    // Match 1: duplicate by client_request_id
+    expect(result.matches[0].isDuplicate).toBe(true);
+    expect(result.matches[0].existingMatchId).toBe('M_EXISTING_1');
+
+    // Match 2: duplicate by same flipped partners, scores and date
+    expect(result.matches[1].isDuplicate).toBe(true);
+    expect(result.matches[1].existingMatchId).toBe('M_EXISTING_2');
+
+    // Match 3: new match, not duplicate
+    expect(result.matches[2].isDuplicate).toBe(false);
+  });
 });
