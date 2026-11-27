@@ -14,7 +14,8 @@ import {
   Search,
   Upload,
   Download,
-  RefreshCw
+  RefreshCw,
+  ClipboardPaste
 } from 'lucide-react';
 import {
   getAuditLogs,
@@ -626,10 +627,12 @@ export default function AdminPage() {
     .filter(m => {
       const q = matchSearch.trim().toLowerCase();
       if (!q) return true;
+      const isZalo = (m.created_by && String(m.created_by).includes('Zalo Log')) || (m.client_request_id && String(m.client_request_id).startsWith('CHAT-'));
       const text = [
         m.id,
         m.season,
         m.created_by,
+        isZalo ? 'nhập nhanh bằng log zalo zalo log' : '',
         m.win_score,
         m.lose_score,
         playerName(m.win_1),
@@ -1000,8 +1003,28 @@ export default function AdminPage() {
                                 {editPlayers.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
                               </select>
                             </td>
-                            <td className="px-6 py-4 text-xs font-bold text-white/20">
-                              {m.created_by || 'Chưa có dữ liệu'}
+                            <td className="px-6 py-4 text-xs font-bold">
+                              {(() => {
+                                const isZaloLog = (m.created_by && String(m.created_by).includes('Zalo Log')) || (m.client_request_id && String(m.client_request_id).startsWith('CHAT-'));
+                                if (isZaloLog) {
+                                  return (
+                                    <div className="flex flex-col gap-0.5 items-start" title={m.created_by || 'Zalo Log'}>
+                                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-300 border border-blue-500/30 text-[9px] font-black uppercase tracking-wider">
+                                        <ClipboardPaste className="w-2.5 h-2.5 text-blue-400 shrink-0" />
+                                        Log Zalo
+                                      </span>
+                                      <span className="text-[10px] text-white/30 truncate max-w-[140px]">
+                                        {m.created_by || 'Zalo Log'}
+                                      </span>
+                                    </div>
+                                  );
+                                }
+                                return (
+                                  <span className="text-white/30 truncate max-w-[140px] block" title={m.created_by || ''}>
+                                    {m.created_by || 'Chưa có dữ liệu'}
+                                  </span>
+                                );
+                              })()}
                             </td>
                             <td className="px-6 py-4 text-right space-x-2">
                               <button
@@ -1040,8 +1063,28 @@ export default function AdminPage() {
                             {playerName(m.lose_1)}
                             {m.lose_2 ? ` / ${playerName(m.lose_2)}` : ''}
                           </td>
-                          <td className="px-6 py-4 text-xs font-bold text-blue-400/80 truncate max-w-[180px]">
-                            {m.created_by || 'Chưa có dữ liệu'}
+                          <td className="px-6 py-4 text-xs font-bold">
+                            {(() => {
+                              const isZaloLog = (m.created_by && String(m.created_by).includes('Zalo Log')) || (m.client_request_id && String(m.client_request_id).startsWith('CHAT-'));
+                              if (isZaloLog) {
+                                return (
+                                  <div className="flex flex-col gap-1 items-start" title={m.created_by || 'Zalo Log'}>
+                                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-blue-500/15 text-blue-300 border border-blue-500/30 text-[10px] font-black uppercase tracking-wider">
+                                      <ClipboardPaste className="w-3 h-3 text-blue-400 shrink-0" />
+                                      Nhập nhanh bằng log Zalo
+                                    </span>
+                                    <span className="text-[11px] text-white/40 truncate max-w-[180px]">
+                                      {m.created_by || 'Zalo Log'}
+                                    </span>
+                                  </div>
+                                );
+                              }
+                              return (
+                                <span className="text-blue-400/80 truncate max-w-[180px] block" title={m.created_by || ''}>
+                                  {m.created_by || 'Chưa có dữ liệu'}
+                                </span>
+                              );
+                            })()}
                           </td>
                           <td className="px-6 py-4 text-right space-x-1">
                             <button
