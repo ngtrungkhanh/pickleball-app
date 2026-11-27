@@ -3,8 +3,8 @@ import { useState, useTransition, useRef, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { motion } from 'framer-motion';
 import { addMatchAction, getAppDataPartsAction } from '@/app/actions';
-import { Minus, Plus, Trophy, Ghost, Send, RefreshCw, AlertCircle, CheckCircle2, Check, ChevronDown, UserRound, X, Mic, MicOff } from 'lucide-react';
-import { parseVoiceInput } from '@/lib/voice-input';
+import { Minus, Plus, Trophy, Ghost, Send, RefreshCw, AlertCircle, CheckCircle2, Check, ChevronDown, UserRound, X, ClipboardPaste } from 'lucide-react';
+import { ZaloLogModal } from '@/components/ZaloLogModal';
 import { cn } from '@/lib/utils';
 import { isGuestId } from '@/lib/guest';
 import { getLocalMatches, removeMatchesLocal, replaceAppCacheParts, replaceOptimisticMatchLocal, saveMatchesLocal, type AppCachePart, type StoredPlayer, type StoredPlayerSeasonSetting, type StoredSeason } from '@/lib/db';
@@ -398,10 +398,8 @@ export function ScoreForm({
   const [nickname, setNickname] = useState('');
   const [deviceInfo, setDeviceInfo] = useState('');
 
-  const [isListening, setIsListening] = useState(false);
-  const [isFallbackMic, setIsFallbackMic] = useState(false);
-  const recognitionRef = useRef<any>(null);
-  const hiddenInputRef = useRef<HTMLInputElement>(null);
+  const [isZaloModalOpen, setIsZaloModalOpen] = useState(false);
+  const [clipboardText, setClipboardText] = useState('');
   const submitButtonRef = useRef<HTMLButtonElement>(null);
 
   const active: ScorePlayer[] = players
@@ -467,93 +465,19 @@ export function ScoreForm({
     } catch {}
   }, []);
 
-  const toggleListening = () => {
-    if (isListening) {
-      if (isFallbackMic) {
-        setIsListening(false);
-        setIsFallbackMic(false);
-        hiddenInputRef.current?.blur();
-      } else {
-        recognitionRef.current?.stop();
-        setIsListening(false);
-      }
-      return;
-    }
-
-    if (typeof window === 'undefined') return;
-    const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    
-    if (!SpeechRecognition) {
-      setIsFallbackMic(true);
-      setIsListening(true);
-      setTimeout(() => {
-        hiddenInputRef.current?.focus();
-      }, 50);
-      return;
-    }
-
+  const handleOpenZaloLog = async () => {
+    let text = '';
     try {
-      const recognition = new SpeechRecognition();
-      recognition.continuous = false;
-      recognition.interimResults = false;
-      recognition.lang = 'vi-VN';
-
-      recognition.onstart = () => setIsListening(true);
-      
-      recognition.onerror = (event: any) => {
-        console.error('Speech recognition error:', event.error);
-        if (event.error === 'not-allowed' || event.error === 'permission-denied') {
-          alert('Vui lòng cấp quyền sử dụng Micro cho trang web để nhập điểm bằng giọng nói.');
-        }
-        setIsListening(false);
-      };
-      
-      recognition.onend = () => setIsListening(false);
-      
-      recognition.onresult = (event: any) => {
-        const transcript = event.results[0][0].transcript;
-        const parsed = parseVoiceInput(transcript, activeRef.current);
-        
-        if (parsed.win1) setWin1(parsed.win1);
-        if (parsed.win2) setWin2(parsed.win2);
-        if (parsed.lose1) setLose1(parsed.lose1);
-        if (parsed.lose2) setLose2(parsed.lose2);
-        setWs(parsed.winScore);
-        setLs(parsed.loseScore);
-
-        const missingPlayers = [];
-        if (!parsed.win1) missingPlayers.push('win1');
-        if (!parsed.win2) missingPlayers.push('win2');
-        if (!parsed.lose1) missingPlayers.push('lose1');
-        if (!parsed.lose2) missingPlayers.push('lose2');
-
-        try {
-          const logs = JSON.parse(localStorage.getItem('pickleball_voice_logs') || '[]');
-          logs.unshift({
-            timestamp: new Date().toISOString(),
-            rawText: parsed.rawText,
-            parsedResult: parsed,
-            missingPlayers,
-          });
-          localStorage.setItem('pickleball_voice_logs', JSON.stringify(logs));
-        } catch {}
-
-        if (missingPlayers.length === 0) {
-          recognition.stop();
-          setIsListening(false);
-          setTimeout(() => {
-            submitButtonRef.current?.focus();
-          }, 100);
-        }
-      };
-
-      recognitionRef.current = recognition;
-      recognition.start();
-    } catch (e) {
-      console.error('Speech recognition start failed:', e);
-      setIsListening(false);
+      if (typeof navigator !== 'undefined' && navigator.clipboard) {
+        text = await navigator.clipboard.readText();
+      }
+    } catch {
+      // Clipboard denied or empty
     }
+    setClipboardText(text || '');
+    setIsZaloModalOpen(true);
   };
+
 
   const fullIdentity = `${clientId}${nickname ? ` (${nickname})` : ''} [${deviceInfo || 'Unknown'}]`;
 
@@ -901,75 +825,16 @@ export function ScoreForm({
         </div>
 
         <div className="flex flex-col items-center gap-4 relative">
-          <input 
-            ref={hiddenInputRef}
-            type="text"
-            className="absolute top-0 left-0 w-0 h-0 opacity-0 -z-10"
-            onChange={(e) => {
-              const transcript = e.target.value;
-              if (!transcript.trim()) return;
-              const parsed = parseVoiceInput(transcript, activeRef.current);
-              if (parsed.win1) setWin1(parsed.win1);
-              if (parsed.win2) setWin2(parsed.win2);
-              if (parsed.lose1) setLose1(parsed.lose1);
-              if (parsed.lose2) setLose2(parsed.lose2);
-              setWs(parsed.winScore);
-              setLs(parsed.loseScore);
-
-              const missingPlayers = [];
-              if (!parsed.win1) missingPlayers.push('win1');
-              if (!parsed.win2) missingPlayers.push('win2');
-              if (!parsed.lose1) missingPlayers.push('lose1');
-              if (!parsed.lose2) missingPlayers.push('lose2');
-
-              try {
-                const logs = JSON.parse(localStorage.getItem('pickleball_voice_logs') || '[]');
-                logs.unshift({
-                  timestamp: new Date().toISOString(),
-                  rawText: parsed.rawText,
-                  parsedResult: parsed,
-                  missingPlayers,
-                });
-                localStorage.setItem('pickleball_voice_logs', JSON.stringify(logs));
-              } catch {}
-
-              if (missingPlayers.length === 0) {
-                hiddenInputRef.current?.blur();
-                setIsFallbackMic(false);
-                setIsListening(false);
-                setTimeout(() => {
-                  submitButtonRef.current?.focus();
-                }, 100);
-              }
-            }}
-            onBlur={(e) => {
-              e.target.value = '';
-              setIsFallbackMic(false);
-              setIsListening(false);
-            }}
-          />
-          {isFallbackMic && isListening && (
-            <div className="absolute -top-12 inset-x-0 mx-auto w-max z-50 animate-in fade-in zoom-in-95 duration-200">
-              <div className="bg-amber-400 text-amber-950 text-[11px] font-black tracking-wide px-3.5 py-2 rounded-xl shadow-[0_4px_20px_rgba(251,191,36,0.3)] whitespace-nowrap border border-amber-300">
-                Bấm Icon Micro trên bàn phím để đọc
-                <div className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 w-3 h-3 bg-amber-400 border-b border-r border-amber-300 rotate-45" />
-              </div>
-            </div>
-          )}
           <div className="flex w-full items-center gap-3">
             <motion.button
               whileTap={{ scale: 0.95 }}
               type="button"
-              onClick={toggleListening}
-              className={cn(
-                'min-h-12 px-4 sm:px-5 rounded-2xl transition-colors duration-150 flex items-center justify-center shrink-0 border',
-                isListening
-                  ? 'bg-red-500/20 text-red-400 border-red-500/50 shadow-[0_0_15px_rgba(239,68,68,0.3)] animate-pulse'
-                  : 'bg-white/5 text-slate-300 border-white/10 hover:bg-white/10'
-              )}
-              title="Nhập điểm bằng giọng nói"
+              onClick={handleOpenZaloLog}
+              className="min-h-12 px-3 sm:px-4 rounded-2xl transition-all duration-150 flex items-center justify-center gap-2 shrink-0 border bg-white/5 hover:bg-white/10 text-primary border-primary/20 hover:border-primary/40 active:scale-95 shadow-sm"
+              title="Dán Log Zalo (tự copy từ clipboard và xác nhận)"
             >
-              {isListening ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
+              <ClipboardPaste className="w-5 h-5 text-primary" />
+              <span className="hidden sm:inline text-xs font-black tracking-tight text-primary">Dán Zalo</span>
             </motion.button>
             <motion.button
               ref={submitButtonRef}
@@ -1010,6 +875,22 @@ export function ScoreForm({
           </div>
         </div>
       </form>
+
+      {isZaloModalOpen && (
+        <ZaloLogModal
+          isOpen={isZaloModalOpen}
+          onClose={() => setIsZaloModalOpen(false)}
+          players={active}
+          initialClipboardText={clipboardText}
+          onSuccess={() => {
+            router.refresh();
+            void getAppDataPartsAction(['matches', 'players', 'config']).then((res) => {
+              if (!res || 'error' in res || !res.matches) return;
+              void saveMatchesLocal(res.matches);
+            });
+          }}
+        />
+      )}
     </>
   );
 }
