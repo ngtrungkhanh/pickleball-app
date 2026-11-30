@@ -22,6 +22,8 @@ export type ParsedZaloMatch = {
   isDuplicate?: boolean;
   duplicateReason?: string;
   existingMatchId?: string;
+  confidence?: number;
+  unmatchedWords?: string[];
 };
 
 export type ZaloLogParseResult = {
@@ -215,10 +217,11 @@ export function resolveTeamPlayers(
   teamText: string,
   players: PlayerCandidate[],
   excludeIds: Set<string> = new Set()
-): { player1: string; player2: string; unmatchedWords: string[] } {
+): { player1: string; player2: string; unmatchedWords: string[]; scores: number[] } {
   const words = teamText.split(/\s+/).filter(Boolean);
   const pickedIds = new Set<string>(excludeIds);
   const picked: string[] = [];
+  const scores: number[] = [];
   const unmatchedWords: string[] = [];
 
   for (const word of words) {
@@ -229,6 +232,7 @@ export function resolveTeamPlayers(
     const match = findBestPlayerMatch(word, players, pickedIds);
     if (match && !picked.includes(match.player.id)) {
       picked.push(match.player.id);
+      scores.push(match.score);
       pickedIds.add(match.player.id);
     } else {
       unmatchedWords.push(word);
@@ -239,6 +243,7 @@ export function resolveTeamPlayers(
     player1: picked[0] || '',
     player2: picked[1] || '',
     unmatchedWords,
+    scores,
   };
 }
 
@@ -440,6 +445,15 @@ export function parseZaloLog(
     const uniquePlayers = new Set([win1, win2, lose1, lose2].filter(Boolean));
     const isComplete = uniquePlayers.size === 4 && Boolean(win1 && win2 && lose1 && lose2);
 
+    const allScores = [...resTeam1.scores, ...resTeam2.scores];
+    const unmatchedWords = [...resTeam1.unmatchedWords, ...resTeam2.unmatchedWords];
+    const minPlayerScore = allScores.length === 4 ? Math.min(...allScores) : 0;
+    const unmatchedPenalty = unmatchedWords.length * 15;
+    const tiePenalty = winScore === loseScore ? 20 : 0;
+    const confidence = isComplete
+      ? Math.max(0, Math.min(100, minPlayerScore - unmatchedPenalty - tiePenalty))
+      : Math.min(50, minPlayerScore);
+
     let validationError: string | undefined;
     if (!isComplete) {
       if (uniquePlayers.size < 4) {
@@ -484,6 +498,8 @@ export function parseZaloLog(
       isDuplicate: dupeCheck.isDuplicate,
       duplicateReason: dupeCheck.reason,
       existingMatchId: dupeCheck.matchedMatchId,
+      confidence,
+      unmatchedWords,
     });
   }
 

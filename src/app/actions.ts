@@ -1635,7 +1635,7 @@ export async function addMatchesBatchAction(matches: BatchMatchInput[]) {
       }
 
       if (insertedCount === 0) {
-        return { count: 0, skippedCount, dataVersion: null as number | null };
+        return { count: 0, skippedCount, insertedIds: [] as string[], dataVersion: null as number | null };
       }
 
       // Bump version counter
@@ -1664,7 +1664,12 @@ export async function addMatchesBatchAction(matches: BatchMatchInput[]) {
         VALUES ('matches', 'reset', NULL, NULL, ${nextVersion})
       `;
 
-      return { count: insertedCount, skippedCount, dataVersion: nextVersion };
+      return {
+        count: insertedCount,
+        skippedCount,
+        insertedIds: insertedMatches.map((m) => String(m.id)),
+        dataVersion: nextVersion,
+      };
     });
 
     if (txResult.count > 0 && txResult.dataVersion) {
@@ -1679,6 +1684,7 @@ export async function addMatchesBatchAction(matches: BatchMatchInput[]) {
       success: true,
       count: txResult.count,
       skippedCount: txResult.skippedCount,
+      insertedIds: txResult.insertedIds,
       ...versions,
     };
   } catch (error: unknown) {
