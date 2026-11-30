@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { revalidatePath } from 'next/cache';
-import { sql } from '@vercel/postgres';
+import { deleteMatchAction } from '@/app/actions';
 import { shouldBlockPreviewWrites, previewWriteBlockedResult } from '@/lib/environment';
 import { verifyBotBearerToken } from '@/lib/bot-ingest';
 
@@ -28,71 +27,25 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Missing matchIds' }, { status: 400 });
   }
 
-  const client = await sql.connect();
-  try {
-    await client.sql`BEGIN`;
-    const deletedIds: string[] = [];
+  const deletedIds: string[] = [];
+  const errors: string[] = [];
 
-    for (const id of matchIds) {
-      const { rows } = await client.sql`
-        UPDATE matches
-        SET deleted_at = NOW()
-        WHERE id = ${id} AND deleted_at IS NULL
-        RETURNING id
-      `;
-      if (rows[0]?.id) {
-        deletedIds.push(String(rows[0].id));
-      }
+  for (const id of matchIds) {
+    const res = await deleteMatchAction(id);
+    if ('error' in res && res.error) {
+      errors.push(`${id}: ${res.error}`);
+    } else if ('success' in res && res.success) {
+      deletedIds.push(id);
     }
-
-    if (deletedIds.length > 0) {
-      const { rows: versionRows } = await client.sql`
-        UPDATE app_version_counter
-        SET value = GREATEST(
-          value + 1,
-          FLOOR(EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::BIGINT
-        )
-        WHERE id = 1
-        RETURNING value
-      `;
-      const nextVersion = versionRows[0]?.value ? Number(versionRows[0].value) : Date.now();
-
-      await client.sql`
-        INSERT INTO config (key, value)
-        VALUES
-          ('data_version', ${String(nextVersion)}),
-          ('version_global', ${String(nextVersion)}),
-          ('version_matches', ${String(nextVersion)})
-        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value
-      `;
-
-      await client.sql`
-        INSERT INTO app_data_changes (part, operation, entity_id, payload, version)
-        VALUES ('matches', 'reset', NULL, NULL, ${nextVersion})
-      `;
-    }
-
-    await client.sql`COMMIT`;
-
-    if (deletedIds.length > 0) {
-      try {
-        revalidatePath('/');
-        revalidatePath('/analysis');
-      } catch (err) {
-        console.error('Revalidate after bot undo failed:', err);
-      }
-    }
-
-    return NextResponse.json({
-      ok: true,
-      deletedCount: deletedIds.length,
-      deletedIds,
-    });
-  } catch (error) {
-    await client.sql`ROLLBACK`;
-    console.error('API /bot/undo error:', error);
-    return NextResponse.json({ error: 'Database error' }, { status: 500 });
-  } finally {
-    client.release();
   }
+
+  if (deletedIds.length === 0 && errors.length > 0) {
+    return NextResponse.json({ ok: false, error: errors.join('; ') }, { status: 500 });
+  }
+
+  return NextResponse.json({
+    ok: true,
+    deletedCount: deletedIds.length,
+    deletedIds,
+  });
 }
