@@ -40,8 +40,11 @@ nghìn trận:
 - Tính điểm dùng đơn vị “điểm”, có phản hồi đang tải khi mở trang/buổi chơi.
   Trong buổi chơi, tiêu đề gọn một dòng, kết quả tối đa 5 người nằm cùng hàng
   và mặc định mở bù trừ tối ưu để dễ xem trên điện thoại dọc.
-- Danh sách buổi chơi có nút xóa riêng, yêu cầu xác nhận và cho phép hoàn tác
-  lần xóa gần nhất khi còn ở danh sách. Xóa buổi chơi giữ lại dữ liệu các ván.
+- Danh sách buổi chơi mặc định chỉ hiện các buổi nhập tay; các buổi tính điểm
+  tự động lưu từ `/danhloc` được gom vào một mục thu gọn ở dưới cùng và mở
+  rộng khi bấm vào. Mỗi buổi chơi đều có nút xóa riêng, yêu cầu xác nhận và
+  cho phép hoàn tác lần xóa gần nhất khi còn ở danh sách. Xóa buổi chơi giữ lại
+  dữ liệu các ván.
 - Bản ghi nhập riêng cho chặt 2 (bàn ít nhất 3 người, đủ người tham gia, chỉ
   một người mất 20 điểm và mọi người khác bằng 0) tự nhận diện là điều chỉnh
   điểm: vẫn tính công nợ/bù trừ nhưng không tính số ván, thắng, thua hay tỷ lệ

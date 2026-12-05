@@ -60,4 +60,74 @@ describe('danh sách tính điểm', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Hoàn tác' }));
     await waitFor(() => expect(p.onDeleteSession).toHaveBeenCalledWith(session, false));
   });
+
+  it('gom buổi auto từ game xuống mục thu gọn ở dưới cùng và mở rộng khi bấm', async () => {
+    const manualSession: LocSession = {
+      id: 'loc_1',
+      title: 'Buổi nhập tay tối T6',
+      players: [
+        { id: 'P123', name: 'An' },
+        { id: 'P456', name: 'Bình' },
+      ],
+      version: 1,
+      status: 'active',
+      createdAt: '2026-11-03T00:00:00Z',
+      updatedAt: '2026-11-03T00:00:00Z',
+    };
+    const autoNewSession: LocSession = {
+      id: 'loc_game_1',
+      title: 'Bàn Tứ Quý (20:10)',
+      players: [
+        { id: 'p_abc123', name: 'Khánh' },
+        { id: 'p_def456', name: 'Minh' },
+      ],
+      version: 1,
+      status: 'active',
+      source: 'game',
+      createdAt: '2026-11-03T01:00:00Z',
+      updatedAt: '2026-11-03T01:00:00Z',
+    };
+    const autoLegacyBotSession: LocSession = {
+      id: 'loc_legacy_bot',
+      title: 'Luyện tập với Bot 🤖 (19:00)',
+      players: [
+        { id: 'p_host99', name: 'Khánh' },
+        { id: 'bot_123_ab', name: 'Bot 1' },
+      ],
+      version: 1,
+      status: 'active',
+      createdAt: '2026-11-02T01:00:00Z',
+      updatedAt: '2026-11-02T01:00:00Z',
+    };
+
+    const p = props();
+    p.sessions = [manualSession, autoNewSession, autoLegacyBotSession];
+    render(<LocLobby {...p} />);
+
+    // Bình thường chỉ hiện danh sách buổi chơi nhập tay
+    expect(screen.getByText('Các buổi chơi gần đây (1)')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^Buổi nhập tay tối T6/ })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^Bàn Tứ Quý/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Luyện tập với Bot/ })).toBeNull();
+
+    // Mục dưới cùng thu gọn mặc định
+    const toggleBtn = screen.getByRole('button', { name: /Tính điểm auto từ game \(2\)/ });
+    expect(toggleBtn.getAttribute('aria-expanded')).toBe('false');
+
+    // Bấm vào mục để mở rộng xuống
+    fireEvent.click(toggleBtn);
+    expect(toggleBtn.getAttribute('aria-expanded')).toBe('true');
+    const autoItemBtn = screen.getByRole('button', { name: /^Bàn Tứ Quý/ });
+    expect(autoItemBtn).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^Luyện tập với Bot/ })).toBeTruthy();
+
+    // Mở buổi auto vẫn hoạt động bình thường
+    fireEvent.click(autoItemBtn);
+    await waitFor(() => expect(p.onSelectSession).toHaveBeenCalledWith('loc_game_1'));
+
+    // Bấm lần nữa để thu gọn lại
+    fireEvent.click(toggleBtn);
+    expect(toggleBtn.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByRole('button', { name: /^Bàn Tứ Quý/ })).toBeNull();
+  });
 });

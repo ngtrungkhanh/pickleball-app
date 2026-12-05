@@ -19,14 +19,37 @@ export interface LocRound {
   createdAt: string;
 }
 
+export type LocSessionSource = 'manual' | 'game';
+
 export interface LocSession {
   id: string;
   title: string;
   players: LocPlayer[];
   version: number;
   status: 'active' | 'closed';
+  source?: LocSessionSource;
   createdAt: string;
   updatedAt: string;
+}
+
+const GAME_HOST_ID_PATTERN = /^p_[a-z0-9]{5,10}$/;
+const GAME_BOT_ID_PATTERN = /^bot_\d+_[a-z0-9]+$/;
+const GAME_ROOM_TITLE_PATTERN = /^(?:Luyện tập với Bot\b|Phòng của .+ \(\d{2}:\d{2}\)$)/;
+
+/**
+ * Nhận diện buổi tính điểm được tạo tự động từ game /danhloc
+ * (hỗ trợ cả bản ghi mới gắn prefix/source lẫn dữ liệu cũ trong DB).
+ */
+export function isAutoGameLocSession(session: Pick<LocSession, 'id' | 'title' | 'players' | 'source'>): boolean {
+  if (session.source === 'game' || session.id.startsWith('loc_game_')) return true;
+  if (session.source === 'manual') return false;
+
+  const players = session.players || [];
+  if (players.length === 1) return true;
+  if (players.some(p => GAME_HOST_ID_PATTERN.test(p.id) || GAME_BOT_ID_PATTERN.test(p.id))) {
+    return true;
+  }
+  return GAME_ROOM_TITLE_PATTERN.test(session.title.trim());
 }
 
 export interface PairwiseDebt {

@@ -15,7 +15,7 @@ export async function createSessionForRoom(
       name: p.name,
     }));
     const title = `${roomName.trim()} (${new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })})`;
-    const res = await createLocSessionAction(title, locPlayers);
+    const res = await createLocSessionAction(title, locPlayers, 'game');
     if (res.success && res.session) {
       return res.session.id;
     }

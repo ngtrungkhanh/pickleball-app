@@ -2,7 +2,7 @@
 
 import { sql } from '@vercel/postgres';
 import { previewWriteBlockedResult, shouldBlockPreviewWrites } from '@/lib/environment';
-import { LocDebtItem, LocPlayer, LocRound, LocSession } from '@/lib/loc-core';
+import { LocDebtItem, LocPlayer, LocRound, LocSession, LocSessionSource } from '@/lib/loc-core';
 
 export async function ensureLocTables() {
   await sql`
@@ -42,17 +42,21 @@ export async function getLocSessionsListAction(): Promise<LocSession[]> {
       FROM loc_sessions
       WHERE status <> 'deleted'
       ORDER BY updated_at DESC
-      LIMIT 20;
+      LIMIT 100;
     `;
-    return (result.rows || []).map(row => ({
-      id: String(row.id),
-      title: String(row.title),
-      players: (row.players as LocPlayer[]) || [],
-      version: Number(row.version) || 1,
-      status: (row.status as 'active' | 'closed') || 'active',
-      createdAt: new Date(row.createdAt).toISOString(),
-      updatedAt: new Date(row.updatedAt).toISOString(),
-    }));
+    return (result.rows || []).map(row => {
+      const id = String(row.id);
+      return {
+        id,
+        title: String(row.title),
+        players: (row.players as LocPlayer[]) || [],
+        version: Number(row.version) || 1,
+        status: (row.status as 'active' | 'closed') || 'active',
+        source: id.startsWith('loc_game_') ? 'game' : undefined,
+        createdAt: new Date(row.createdAt).toISOString(),
+        updatedAt: new Date(row.updatedAt).toISOString(),
+      };
+    });
   } catch (error) {
     console.error('getLocSessionsListAction error:', error);
     return [];
@@ -78,12 +82,14 @@ export async function getLocSessionAction(sessionId: string): Promise<{
     }
 
     const row = sessionRes.rows[0];
+    const id = String(row.id);
     const session: LocSession = {
-      id: String(row.id),
+      id,
       title: String(row.title),
       players: (row.players as LocPlayer[]) || [],
       version: Number(row.version) || 1,
       status: (row.status as 'active' | 'closed') || 'active',
+      source: id.startsWith('loc_game_') ? 'game' : undefined,
       createdAt: new Date(row.createdAt).toISOString(),
       updatedAt: new Date(row.updatedAt).toISOString(),
     };
@@ -114,7 +120,8 @@ export async function getLocSessionAction(sessionId: string): Promise<{
 
 export async function createLocSessionAction(
   title: string,
-  players: LocPlayer[]
+  players: LocPlayer[],
+  source: LocSessionSource = 'manual'
 ): Promise<{ success: boolean; session?: LocSession; error?: string }> {
   if (shouldBlockPreviewWrites()) {
     return { success: false, ...previewWriteBlockedResult() };
@@ -122,7 +129,8 @@ export async function createLocSessionAction(
 
   try {
     await ensureLocTables();
-    const id = `loc_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+    const prefix = source === 'game' ? 'loc_game' : 'loc';
+    const id = `${prefix}_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
     const finalTitle = title.trim() || `Buổi chơi ${new Date().toLocaleDateString('vi-VN')}`;
 
     await sql`
@@ -136,6 +144,7 @@ export async function createLocSessionAction(
       players,
       version: 1,
       status: 'active',
+      source,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };

@@ -1,8 +1,8 @@
 'use client';
 
 import React, { useState } from 'react';
-import { LocSession, LocPlayer, getShortNameMap } from '@/lib/loc-core';
-import { Plus, Users, Clock, Sparkles, ChevronRight, X, UserPlus, ArrowLeft, Gamepad2, Trash2, LoaderCircle, Undo2 } from 'lucide-react';
+import { LocSession, LocPlayer, getShortNameMap, isAutoGameLocSession } from '@/lib/loc-core';
+import { Plus, Users, Clock, Sparkles, ChevronRight, ChevronDown, X, UserPlus, ArrowLeft, Gamepad2, Trash2, LoaderCircle, Undo2 } from 'lucide-react';
 import Link from 'next/link';
 import { PendingLink } from '@/components/PendingLink';
 
@@ -30,6 +30,42 @@ export function LocLobby({
   const [openingId, setOpeningId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deletedSession, setDeletedSession] = useState<LocSession | null>(null);
+  const [showAutoGameSessions, setShowAutoGameSessions] = useState(false);
+
+  const manualSessions = sessions.filter(s => !isAutoGameLocSession(s));
+  const autoGameSessions = sessions.filter(s => isAutoGameLocSession(s));
+
+  const renderSessionCard = (s: LocSession) => (
+    <div
+      key={s.id}
+      className={`flex items-center rounded-2xl border bg-slate-900 transition-colors ${openingId === s.id ? 'border-emerald-400/60 bg-emerald-500/10' : 'border-white/10 hover:border-amber-500/40'}`}
+    >
+      <button type="button" disabled={busy} aria-busy={openingId === s.id} onClick={() => handleOpen(s.id)} className="flex flex-1 min-w-0 items-center gap-2 p-4 text-left group active:scale-[0.99] transition-transform disabled:cursor-wait">
+        <div className="space-y-1 min-w-0 flex-1">
+          <h4 className="font-bold text-sm text-white group-hover:text-amber-400 transition-colors break-words">
+            {s.title}
+          </h4>
+          <div className="flex items-center gap-2 text-xs text-white/50">
+            <span className="flex items-center gap-1">
+              <Users className="w-3 h-3" />
+              <span className="break-words">{Array.from(getShortNameMap(s.players).values()).join(', ')}</span>
+            </span>
+          </div>
+          <div className="text-[10px] text-white/30 font-mono">
+            {new Date(s.updatedAt).toLocaleDateString('vi-VN')} · {new Date(s.updatedAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}
+          </div>
+        </div>
+
+        <div className="w-8 h-8 shrink-0 rounded-full bg-white/5 group-hover:bg-amber-500/20 text-white/40 group-hover:text-amber-400 flex items-center justify-center transition-colors">
+          {openingId === s.id ? <LoaderCircle className="w-4 h-4 text-emerald-300 motion-safe:animate-spin" /> : <ChevronRight className="w-4 h-4" />}
+        </div>
+        {openingId === s.id && <span role="status" className="sr-only">Đang mở buổi chơi</span>}
+      </button>
+      <button type="button" disabled={busy} onClick={() => handleDelete(s, true)} aria-label={`Xóa buổi chơi ${s.title}`} className="mr-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-white/40 hover:bg-red-500/10 hover:text-red-300 active:scale-95 transition-all disabled:opacity-40">
+        {deletingId === s.id ? <LoaderCircle className="h-4 w-4 motion-safe:animate-spin" /> : <Trash2 className="h-4 w-4" />}
+      </button>
+    </div>
+  );
 
   const handleOpen = async (id: string) => {
     setOpeningId(id);
@@ -283,51 +319,58 @@ export function LocLobby({
           </div>
         )}
 
-        {/* Danh sách các buổi chơi gần đây */}
+        {/* Danh sách các buổi chơi gần đây (nhập tay) */}
         <div className="space-y-2">
           <div className="flex items-center gap-1.5 text-xs font-bold text-white/60 uppercase tracking-wider">
             <Clock className="w-3.5 h-3.5" />
-            <span>Các buổi chơi gần đây ({sessions.length})</span>
+            <span>Các buổi chơi gần đây ({manualSessions.length})</span>
           </div>
 
-          {sessions.length === 0 ? (
+          {manualSessions.length === 0 ? (
             <div className="py-12 text-center text-xs text-white/40 italic rounded-2xl bg-slate-900 border border-white/5">
-              Chưa có buổi chơi nào. Hãy bấm &quot;Tạo mới&quot; để bắt đầu!
+              {sessions.length === 0
+                ? 'Chưa có buổi chơi nào. Hãy bấm "Tạo mới" để bắt đầu!'
+                : 'Chưa có buổi chơi nhập tay nào. Hãy bấm "Tạo mới" để bắt đầu!'}
             </div>
           ) : (
-            sessions.map(s => (
-              <div
-                key={s.id}
-                className={`flex items-center rounded-2xl border bg-slate-900 transition-colors ${openingId === s.id ? 'border-emerald-400/60 bg-emerald-500/10' : 'border-white/10 hover:border-amber-500/40'}`}
-              >
-                <button type="button" disabled={busy} aria-busy={openingId === s.id} onClick={() => handleOpen(s.id)} className="flex flex-1 min-w-0 items-center gap-2 p-4 text-left group active:scale-[0.99] transition-transform disabled:cursor-wait">
-                <div className="space-y-1 min-w-0 flex-1">
-                  <h4 className="font-bold text-sm text-white group-hover:text-amber-400 transition-colors break-words">
-                    {s.title}
-                  </h4>
-                  <div className="flex items-center gap-2 text-xs text-white/50">
-                    <span className="flex items-center gap-1">
-                      <Users className="w-3 h-3" />
-                      <span className="break-words">{Array.from(getShortNameMap(s.players).values()).join(', ')}</span>
-                    </span>
-                  </div>
-                  <div className="text-[10px] text-white/30 font-mono">
-                    {new Date(s.updatedAt).toLocaleDateString('vi-VN')} · {new Date(s.updatedAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}
-                  </div>
-                </div>
-
-                <div className="w-8 h-8 shrink-0 rounded-full bg-white/5 group-hover:bg-amber-500/20 text-white/40 group-hover:text-amber-400 flex items-center justify-center transition-colors">
-                  {openingId === s.id ? <LoaderCircle className="w-4 h-4 text-emerald-300 motion-safe:animate-spin" /> : <ChevronRight className="w-4 h-4" />}
-                </div>
-                {openingId === s.id && <span role="status" className="sr-only">Đang mở buổi chơi</span>}
-                </button>
-                <button type="button" disabled={busy} onClick={() => handleDelete(s, true)} aria-label={`Xóa buổi chơi ${s.title}`} className="mr-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-white/40 hover:bg-red-500/10 hover:text-red-300 active:scale-95 transition-all disabled:opacity-40">
-                  {deletingId === s.id ? <LoaderCircle className="h-4 w-4 motion-safe:animate-spin" /> : <Trash2 className="h-4 w-4" />}
-                </button>
-              </div>
-            ))
+            manualSessions.map(renderSessionCard)
           )}
         </div>
+
+        {/* Mục thu gọn các buổi auto lưu từ game /danhloc ở dưới cùng */}
+        {autoGameSessions.length > 0 && (
+          <div className="pt-2 space-y-2">
+            <button
+              type="button"
+              aria-expanded={showAutoGameSessions}
+              onClick={() => setShowAutoGameSessions(prev => !prev)}
+              className="w-full flex items-center justify-between gap-3 rounded-2xl border border-amber-500/20 bg-slate-900/70 hover:bg-slate-900 hover:border-amber-500/40 px-4 py-3 text-left transition-colors"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-8 h-8 shrink-0 rounded-xl bg-amber-500/15 border border-amber-500/25 text-amber-300 flex items-center justify-center">
+                  <Gamepad2 className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-white/90 truncate">
+                    Tính điểm auto từ game ({autoGameSessions.length})
+                  </div>
+                  <div className="text-[11px] text-white/45 truncate">
+                    {showAutoGameSessions ? 'Bấm để thu gọn danh sách' : 'Bấm để mở rộng danh sách lưu từ /danhloc'}
+                  </div>
+                </div>
+              </div>
+              <ChevronDown
+                className={`w-4 h-4 shrink-0 text-amber-300/80 transition-transform duration-200 ${showAutoGameSessions ? 'rotate-180' : ''}`}
+              />
+            </button>
+
+            {showAutoGameSessions && (
+              <div className="space-y-2 animate-in fade-in duration-150">
+                {autoGameSessions.map(renderSessionCard)}
+              </div>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );
