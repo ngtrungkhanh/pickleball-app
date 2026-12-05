@@ -177,8 +177,13 @@ function findBestPlayerMatch(
     else if (normToken === normFull) {
       matchScore = 100;
     }
-    // 3. Substring check if token contains given name (or vice versa for compound nicknames)
-    else if (normToken.length >= 3 && normGiven.length >= 3 && (normToken.includes(normGiven) || normGiven.includes(normToken))) {
+    // 3. Substring check if token is close in length to given name (avoid matching long usernames like "ngtrungkhanh" to "khanh")
+    else if (
+      normToken.length >= 3 &&
+      normGiven.length >= 3 &&
+      (normGiven.includes(normToken) ||
+        (normToken.includes(normGiven) && normToken.length <= normGiven.length + 2))
+    ) {
       matchScore = 75;
     }
     // 4. Levenshtein distance check on given name
@@ -225,6 +230,10 @@ export function resolveTeamPlayers(
   const unmatchedWords: string[] = [];
 
   for (const word of words) {
+    if (word.startsWith('@')) {
+      unmatchedWords.push(word);
+      continue;
+    }
     if (picked.length >= 2) {
       unmatchedWords.push(word);
       continue;
@@ -374,6 +383,12 @@ export function parseZaloLog(
       sender = headerMatch[3].trim();
       content = headerMatch[4].trim();
     }
+
+    // Strip known bot mentions (e.g. "@Bot 3D2 ngtrungkhanh") anywhere in content
+    content = content
+      .replace(/@Bot\s+3D2\s+ngtrungkhanh\b[:,\s-]*/gi, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
 
     // Ignore known non-match messages
     if (

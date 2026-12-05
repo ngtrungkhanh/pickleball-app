@@ -146,4 +146,27 @@ describe('Zalo Log Parser & Fuzzy Matching', () => {
     // Match 3: new match, not duplicate
     expect(result.matches[2].isDuplicate).toBe(false);
   });
+
+  it('strips @Bot 3D2 ngtrungkhanh mention and does not match ngtrungkhanh as Khánh', () => {
+    const rawChat = `
+@Bot 3D2 ngtrungkhanh văn chung 11 9 hà nam
+khánh hiếu 11 7 văn hà @Bot 3D2 ngtrungkhanh
+`;
+    const result = parseZaloLog(rawChat, mockPlayers);
+    expect(result.matches).toHaveLength(2);
+
+    // Match 1: Văn + Chung beat Hà + Nam (Khánh must NOT be picked!)
+    expect(result.matches[0].win1).toBe('P006'); // Văn
+    expect(result.matches[0].win2).toBe('P005'); // Chung
+    expect(result.matches[0].lose1).toBe('P007'); // Hà
+    expect(result.matches[0].lose2).toBe('P002'); // Nam
+    expect(result.matches[0].confidence).toBe(100);
+
+    // Match 2: Khánh + Hiếu beat Văn + Hà
+    expect(result.matches[1].win1).toBe('P001'); // Khánh
+    expect(result.matches[1].win2).toBe('P003'); // Hiếu
+    expect(result.matches[1].lose1).toBe('P006'); // Văn
+    expect(result.matches[1].lose2).toBe('P007'); // Hà
+    expect(result.matches[1].confidence).toBe(100);
+  });
 });
