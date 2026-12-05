@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
   LocSession,
   LocRound,
@@ -32,6 +32,7 @@ import {
   Grid,
   CreditCard,
   CheckCircle2,
+  RefreshCw,
   X,
 } from 'lucide-react';
 
@@ -39,10 +40,12 @@ interface LocLiveSessionProps {
   initialSession: LocSession;
   initialRounds: LocRound[];
   onBackToLobby: () => void;
-  onAddRound: (winnerId: string, debts: LocDebtItem[]) => Promise<void>;
-  onDeleteRound: (roundId: string) => Promise<void>;
+  onAddRound: (winnerId: string, debts: LocDebtItem[]) => Promise<{ round: LocRound; version?: number } | void>;
+  onDeleteRound: (roundId: string) => Promise<{ version?: number } | void>;
   onRefreshData: () => Promise<{ session: LocSession | null; rounds: LocRound[] }>;
 }
+
+const FOCUS_SYNC_COOLDOWN_MS = 15_000;
 
 export function LocLiveSession({
   initialSession,
@@ -59,14 +62,36 @@ export function LocLiveSession({
   const [selectedPlayerStats, setSelectedPlayerStats] = useState<PlayerSessionStats | null>(null);
   const [copied, setCopied] = useState(false);
   const [isSharingZalo, setIsSharingZalo] = useState(false);
+  const [isManualSyncing, setIsManualSyncing] = useState(false);
   const [zaloNotice, setZaloNotice] = useState<{
     type: 'success' | 'error';
     text: string;
     file?: File;
   } | null>(null);
   const [deletingRoundId, setDeletingRoundId] = useState<string | null>(null);
+  const lastSyncCheckRef = useRef(0);
+  const sessionVersionRef = useRef(initialSession.version);
+  const broadcastChannelRef = useRef<BroadcastChannel | null>(null);
 
-  // Polling realtime sync
+  useEffect(() => {
+    sessionVersionRef.current = session.version;
+  }, [session.version]);
+
+  // Nhận dữ liệu mới nếu parent đồng bộ nền xong
+  useEffect(() => {
+    queueMicrotask(() => {
+      const currentVersion = sessionVersionRef.current;
+      if (initialSession.version > currentVersion) {
+        setSession(initialSession);
+        setRounds(initialRounds);
+      } else if (initialSession.version === currentVersion && initialRounds.length > 0) {
+        setSession(initialSession);
+        setRounds(prev => (prev.length === 0 ? initialRounds : prev));
+      }
+    });
+  }, [initialSession, initialRounds]);
+
+  // Đồng bộ dữ liệu từ server khi cần
   const refresh = useCallback(async () => {
     try {
       const data = await onRefreshData();
@@ -75,13 +100,17 @@ export function LocLiveSession({
         setRounds(data.rounds);
       }
     } catch (e) {
-      console.error('Polling refresh error:', e);
+      console.error('Sync refresh error:', e);
     }
   }, [onRefreshData]);
 
+  // Chỉ kiểm tra sync khi quay lại tab/cửa sổ (cooldown 15s), không polling nền 2.5s
   useEffect(() => {
-    const checkSync = async () => {
-      if (document.visibilityState !== 'visible') return;
+    const checkSyncOnReturn = async () => {
+      if (document.visibilityState && document.visibilityState !== 'visible') return;
+      const now = Date.now();
+      if (now - lastSyncCheckRef.current < FOCUS_SYNC_COOLDOWN_MS) return;
+      lastSyncCheckRef.current = now;
 
       try {
         const res = await fetch(`/api/loc/sync?sessionId=${session.id}`);
@@ -100,17 +129,30 @@ export function LocLiveSession({
       }
     };
 
-    const timer = setInterval(checkSync, 2500);
+    const onFocus = () => {
+      void checkSyncOnReturn();
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void checkSyncOnReturn();
+      }
+    };
 
-    return () => clearInterval(timer);
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
   }, [session.id, session.version, refresh, onBackToLobby]);
 
-  // BroadcastChannel cho cùng thiết bị
+  // BroadcastChannel cho các tab khác trên cùng thiết bị (dùng chung 1 instance để không tự kích hoạt chính mình)
   useEffect(() => {
     let bc: BroadcastChannel | null = null;
     try {
       if ('BroadcastChannel' in window) {
         bc = new BroadcastChannel(`loc_session_${session.id}`);
+        broadcastChannelRef.current = bc;
         bc.onmessage = () => {
           void refresh();
         };
@@ -118,17 +160,16 @@ export function LocLiveSession({
     } catch {}
 
     return () => {
+      if (broadcastChannelRef.current === bc) {
+        broadcastChannelRef.current = null;
+      }
       bc?.close();
     };
   }, [session.id, refresh]);
 
   const notifyBroadcast = () => {
     try {
-      if ('BroadcastChannel' in window) {
-        const bc = new BroadcastChannel(`loc_session_${session.id}`);
-        bc.postMessage({ updated: true });
-        bc.close();
-      }
+      broadcastChannelRef.current?.postMessage({ updated: true });
     } catch {}
   };
 
@@ -226,20 +267,48 @@ export function LocLiveSession({
   };
 
   const handleSaveRound = async (winnerId: string, debts: LocDebtItem[]) => {
-    await onAddRound(winnerId, debts);
+    const result = await onAddRound(winnerId, debts);
     notifyBroadcast();
-    await refresh();
+    if (result && result.round) {
+      setRounds(prev => [...prev.filter(r => r.id !== result.round.id), result.round]);
+      setSession(prev => ({
+        ...prev,
+        version: result.version ?? prev.version + 1,
+        updatedAt: result.round.createdAt || new Date().toISOString(),
+      }));
+    } else {
+      await refresh();
+    }
   };
 
   const handleDeleteRound = async (roundId: string) => {
     if (!confirm('Bạn có chắc muốn xóa ván này?')) return;
     try {
       setDeletingRoundId(roundId);
-      await onDeleteRound(roundId);
+      const result = await onDeleteRound(roundId);
       notifyBroadcast();
-      await refresh();
+      if (result && typeof result === 'object') {
+        setRounds(prev => prev.filter(r => r.id !== roundId));
+        setSession(prev => ({
+          ...prev,
+          version: result.version ?? prev.version + 1,
+          updatedAt: new Date().toISOString(),
+        }));
+      } else {
+        await refresh();
+      }
     } finally {
       setDeletingRoundId(null);
+    }
+  };
+
+  const handleManualSync = async () => {
+    if (isManualSyncing) return;
+    setIsManualSyncing(true);
+    try {
+      await refresh();
+    } finally {
+      setIsManualSyncing(false);
     }
   };
 
@@ -267,6 +336,17 @@ export function LocLiveSession({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            disabled={isManualSyncing}
+            onClick={handleManualSync}
+            aria-label="Đồng bộ dữ liệu buổi chơi"
+            title="Đồng bộ từ server"
+            className="flex items-center justify-center p-1.5 rounded-xl bg-white/[0.05] border border-white/10 text-white/60 hover:text-white hover:bg-white/10 transition-colors disabled:opacity-50"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${isManualSyncing ? 'animate-spin text-emerald-400' : ''}`} />
+          </button>
+
           <button
             type="button"
             disabled={isSharingZalo}

@@ -2,24 +2,28 @@
 
 import React, { useState } from 'react';
 import { LocSession, LocPlayer, getShortNameMap, isAutoGameLocSession } from '@/lib/loc-core';
-import { Plus, Users, Clock, Sparkles, ChevronRight, ChevronDown, X, UserPlus, ArrowLeft, Gamepad2, Trash2, LoaderCircle, Undo2 } from 'lucide-react';
+import { Plus, Users, Clock, Sparkles, ChevronRight, ChevronDown, X, UserPlus, ArrowLeft, Gamepad2, Trash2, LoaderCircle, Undo2, RefreshCw } from 'lucide-react';
 import Link from 'next/link';
 import { PendingLink } from '@/components/PendingLink';
 
 interface LocLobbyProps {
   sessions: LocSession[];
+  isLoading?: boolean;
   availableClubPlayers: { id: string; name: string }[];
   onSelectSession: (sessionId: string) => Promise<void>;
   onCreateSession: (title: string, players: LocPlayer[]) => Promise<void>;
   onDeleteSession: (session: LocSession, deleted: boolean) => Promise<void>;
+  onRefreshList?: () => Promise<void>;
 }
 
 export function LocLobby({
   sessions,
+  isLoading = false,
   availableClubPlayers,
   onSelectSession,
   onCreateSession,
   onDeleteSession,
+  onRefreshList,
 }: LocLobbyProps) {
   const [isCreating, setIsCreating] = useState(false);
   const [title, setTitle] = useState('');
@@ -31,6 +35,7 @@ export function LocLobby({
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deletedSession, setDeletedSession] = useState<LocSession | null>(null);
   const [showAutoGameSessions, setShowAutoGameSessions] = useState(false);
+  const [isRefreshingList, setIsRefreshingList] = useState(false);
 
   const manualSessions = sessions.filter(s => !isAutoGameLocSession(s));
   const autoGameSessions = sessions.filter(s => isAutoGameLocSession(s));
@@ -321,12 +326,38 @@ export function LocLobby({
 
         {/* Danh sách các buổi chơi gần đây (nhập tay) */}
         <div className="space-y-2">
-          <div className="flex items-center gap-1.5 text-xs font-bold text-white/60 uppercase tracking-wider">
-            <Clock className="w-3.5 h-3.5" />
-            <span>Các buổi chơi gần đây ({manualSessions.length})</span>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-xs font-bold text-white/60 uppercase tracking-wider">
+              <Clock className="w-3.5 h-3.5" />
+              <span>Các buổi chơi gần đây ({manualSessions.length})</span>
+            </div>
+            {onRefreshList && (
+              <button
+                type="button"
+                disabled={isRefreshingList || busy}
+                onClick={async () => {
+                  setIsRefreshingList(true);
+                  try {
+                    await onRefreshList();
+                  } finally {
+                    setIsRefreshingList(false);
+                  }
+                }}
+                aria-label="Đồng bộ danh sách buổi chơi"
+                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-white/50 hover:bg-white/5 hover:text-white/80 disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3 h-3 ${isRefreshingList ? 'animate-spin' : ''}`} />
+                <span>Làm mới</span>
+              </button>
+            )}
           </div>
 
-          {manualSessions.length === 0 ? (
+          {isLoading && sessions.length === 0 ? (
+            <div className="py-12 text-center text-xs text-white/50 rounded-2xl bg-slate-900 border border-white/5 flex items-center justify-center gap-2">
+              <LoaderCircle className="w-4 h-4 animate-spin text-emerald-400" />
+              <span>Đang tải danh sách buổi chơi...</span>
+            </div>
+          ) : manualSessions.length === 0 ? (
             <div className="py-12 text-center text-xs text-white/40 italic rounded-2xl bg-slate-900 border border-white/5">
               {sessions.length === 0
                 ? 'Chưa có buổi chơi nào. Hãy bấm "Tạo mới" để bắt đầu!'

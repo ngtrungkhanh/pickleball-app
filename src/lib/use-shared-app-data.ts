@@ -403,7 +403,7 @@ export function useSharedAppData({
 
     const refreshVisibleTab = () => {
       if (document.visibilityState && document.visibilityState !== 'visible') return;
-      void checkManifestAndRefresh({ force: true, parts: syncParts });
+      void checkManifestAndRefresh({ force: false, parts: syncParts });
     };
 
     document.addEventListener('visibilitychange', refreshVisibleTab);

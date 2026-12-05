@@ -160,7 +160,7 @@ export async function addLocRoundAction(
   sessionId: string,
   winnerId: string,
   debts: LocDebtItem[]
-): Promise<{ success: boolean; error?: string }> {
+): Promise<{ success: boolean; round?: LocRound; version?: number; error?: string }> {
   if (shouldBlockPreviewWrites()) {
     return { success: false, ...previewWriteBlockedResult() };
   }
@@ -183,13 +183,26 @@ export async function addLocRoundAction(
     `;
     if (!inserted.rowCount) return { success: false, error: 'Buổi chơi đã bị xóa hoặc không tồn tại' };
 
-    await sql`
+    const updatedRes = await sql`
       UPDATE loc_sessions
       SET version = version + 1, updated_at = NOW()
-      WHERE id = ${sessionId} AND status <> 'deleted';
+      WHERE id = ${sessionId} AND status <> 'deleted'
+      RETURNING version;
     `;
+    const version = Number(updatedRes.rows?.[0]?.version || 0) || undefined;
 
-    return { success: true };
+    return {
+      success: true,
+      version,
+      round: {
+        id: roundId,
+        sessionId,
+        roundNumber: nextRoundNumber,
+        winnerId,
+        debts,
+        createdAt: new Date().toISOString(),
+      },
+    };
   } catch (error) {
     console.error('addLocRoundAction error:', error);
     return { success: false, error: 'Không thể lưu ván đấu' };
@@ -199,7 +212,7 @@ export async function addLocRoundAction(
 export async function deleteLocRoundAction(
   roundId: string,
   sessionId: string
-): Promise<{ success: boolean; error?: string }> {
+): Promise<{ success: boolean; version?: number; error?: string }> {
   if (shouldBlockPreviewWrites()) {
     return { success: false, ...previewWriteBlockedResult() };
   }
@@ -212,13 +225,15 @@ export async function deleteLocRoundAction(
         AND EXISTS (SELECT 1 FROM loc_sessions WHERE id = ${sessionId} AND status <> 'deleted');
     `;
 
-    await sql`
+    const updatedRes = await sql`
       UPDATE loc_sessions
       SET version = version + 1, updated_at = NOW()
-      WHERE id = ${sessionId} AND status <> 'deleted';
+      WHERE id = ${sessionId} AND status <> 'deleted'
+      RETURNING version;
     `;
+    const version = Number(updatedRes.rows?.[0]?.version || 0) || undefined;
 
-    return { success: true };
+    return { success: true, version };
   } catch (error) {
     console.error('deleteLocRoundAction error:', error);
     return { success: false, error: 'Không thể xóa ván đấu' };

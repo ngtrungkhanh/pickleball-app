@@ -166,13 +166,17 @@ Các key hiện hành:
 - `pickleball_client_id`
 - `pickleball_client_nickname`
 - `pickleball_admin_auth_date`
+- `pickleball.loc.sessions.v1`, `pickleball.loc.clubPlayers.v1`, `pickleball.loc.sessionDetails.v1`
 - trạng thái lựa chọn Hub insight
 
 Không dùng localStorage làm nguồn leaderboard hoặc match history chia sẻ.
 
 ## Bot đánh Lốc
 
-Sổ tính điểm dùng `loc_sessions` và `loc_rounds`. Xóa mềm buổi chơi đặt
+Sổ tính điểm (`/loc`) là static shell đọc local-first từ `localStorage` (và tận
+dụng `players` từ IndexedDB) để mở/quay lại buổi chơi tức thì không reload RSC,
+chỉ đồng bộ nền khi cache thiếu/cũ hoặc khi quay lại tab (bỏ polling nền).
+Dữ liệu dùng `loc_sessions` và `loc_rounds`. Xóa mềm buổi chơi đặt
 `status = 'deleted'`, tăng version và giữ nguyên các ván, không cần đổi schema.
 Danh sách, link trực tiếp và sync không trả buổi đã xóa; ghi ván bị chặn với
 buổi đã xóa. Hoàn tác khôi phục trạng thái trước khi xóa và tăng version.
