@@ -16,8 +16,15 @@ import { LocDebtMatrix } from './LocDebtMatrix';
 import { LocAddRoundModal } from './LocAddRoundModal';
 import { LocPlayerProfileModal } from './LocPlayerProfileModal';
 import {
+  downloadLocImageFile,
+  shareLocSummaryToZalo,
+} from '@/lib/loc-share-image';
+import {
   ChevronLeft,
   Share2,
+  Camera,
+  Download,
+  LoaderCircle,
   Plus,
   Trash2,
   Sparkles,
@@ -25,6 +32,7 @@ import {
   Grid,
   CreditCard,
   CheckCircle2,
+  X,
 } from 'lucide-react';
 
 interface LocLiveSessionProps {
@@ -50,6 +58,12 @@ export function LocLiveSession({
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [selectedPlayerStats, setSelectedPlayerStats] = useState<PlayerSessionStats | null>(null);
   const [copied, setCopied] = useState(false);
+  const [isSharingZalo, setIsSharingZalo] = useState(false);
+  const [zaloNotice, setZaloNotice] = useState<{
+    type: 'success' | 'error';
+    text: string;
+    file?: File;
+  } | null>(null);
   const [deletingRoundId, setDeletingRoundId] = useState<string | null>(null);
 
   // Polling realtime sync
@@ -166,6 +180,51 @@ export function LocLiveSession({
     }
   };
 
+  useEffect(() => {
+    if (!zaloNotice) return;
+    const timer = window.setTimeout(() => setZaloNotice(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [zaloNotice]);
+
+  const handleShareZaloImage = async () => {
+    if (isSharingZalo) return;
+    setIsSharingZalo(true);
+    setZaloNotice(null);
+    try {
+      const outcome = await shareLocSummaryToZalo({
+        title: session.title,
+        updatedAt: session.updatedAt,
+        totalRounds: rounds.length,
+        adjustmentCount,
+        playerStats,
+        settlements,
+      });
+
+      if (outcome.status === 'shared') {
+        setZaloNotice({ type: 'success', text: 'Đã gửi ảnh kết quả sang bảng chia sẻ' });
+      } else if (outcome.status === 'copied') {
+        setZaloNotice({
+          type: 'success',
+          text: 'Đã chụp & copy ảnh — Dán vào Zalo để gửi',
+          file: outcome.file,
+        });
+      } else if (outcome.status === 'downloaded') {
+        setZaloNotice({
+          type: 'success',
+          text: 'Đã tải ảnh kết quả về máy — Chọn ảnh để gửi lên Zalo',
+          file: outcome.file,
+        });
+      }
+    } catch (err) {
+      setZaloNotice({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Không thể chụp ảnh kết quả',
+      });
+    } finally {
+      setIsSharingZalo(false);
+    }
+  };
+
   const handleSaveRound = async (winnerId: string, debts: LocDebtItem[]) => {
     await onAddRound(winnerId, debts);
     notifyBroadcast();
@@ -207,23 +266,76 @@ export function LocLiveSession({
           </div>
         </div>
 
-        <button
-          onClick={handleShare}
-          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white/[0.05] border border-white/10 text-xs font-semibold text-white/80 hover:bg-white/10 transition-colors shrink-0"
-        >
-          {copied ? (
-            <>
-              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-              <span className="text-emerald-400 font-bold text-[11px] sm:text-xs">Đã chép link</span>
-            </>
-          ) : (
-            <>
-              <Share2 className="w-3.5 h-3.5 text-amber-400" />
-              <span className="text-[11px] sm:text-xs">Chia sẻ</span>
-            </>
-          )}
-        </button>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            disabled={isSharingZalo}
+            onClick={handleShareZaloImage}
+            aria-label="Chia sẻ ảnh kết quả sang Zalo"
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-sky-500/15 border border-sky-400/35 text-xs font-bold text-sky-300 hover:bg-sky-500/25 active:scale-95 transition-all disabled:opacity-60"
+          >
+            {isSharingZalo ? (
+              <LoaderCircle className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Camera className="w-3.5 h-3.5" />
+            )}
+            <span className="text-[11px] sm:text-xs">{isSharingZalo ? 'Đang chụp' : 'Gửi Zalo'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleShare}
+            aria-label="Chia sẻ link buổi chơi"
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white/[0.05] border border-white/10 text-xs font-semibold text-white/80 hover:bg-white/10 transition-colors shrink-0"
+          >
+            {copied ? (
+              <>
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+                <span className="text-emerald-400 font-bold text-[11px] sm:text-xs">Đã chép</span>
+              </>
+            ) : (
+              <>
+                <Share2 className="w-3.5 h-3.5 text-amber-400" />
+                <span className="text-[11px] sm:text-xs hidden sm:inline">Chia sẻ</span>
+                <span className="text-[11px] sm:hidden">Link</span>
+              </>
+            )}
+          </button>
+        </div>
       </div>
+
+      {zaloNotice && (
+        <div
+          role={zaloNotice.type === 'error' ? 'alert' : 'status'}
+          className={`mx-auto mt-2 w-[calc(100%-1.25rem)] max-w-2xl flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
+            zaloNotice.type === 'error'
+              ? 'border-red-500/30 bg-red-500/15 text-red-200'
+              : 'border-sky-400/30 bg-sky-500/10 text-sky-200'
+          }`}
+        >
+          <span className="min-w-0 font-medium">{zaloNotice.text}</span>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {zaloNotice.file && (
+              <button
+                type="button"
+                onClick={() => downloadLocImageFile(zaloNotice.file!)}
+                className="inline-flex items-center gap-1 rounded-lg bg-white/10 hover:bg-white/20 px-2 py-1 text-[11px] font-bold text-white transition-colors"
+              >
+                <Download className="w-3 h-3" />
+                <span>Tải ảnh</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setZaloNotice(null)}
+              aria-label="Đóng thông báo"
+              className="p-1 text-white/50 hover:text-white rounded-md"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Main Content */}
       <div className="flex-1 max-w-2xl w-full mx-auto p-2.5 sm:p-4 space-y-3 sm:space-y-4">

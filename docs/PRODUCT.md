@@ -39,7 +39,9 @@ nghìn trận:
   (`/danhloc`) và “Tính điểm” (`/loc`); hai trang này cũng có liên kết qua lại.
 - Tính điểm dùng đơn vị “điểm”, có phản hồi đang tải khi mở trang/buổi chơi.
   Trong buổi chơi, tiêu đề gọn một dòng, kết quả tối đa 5 người nằm cùng hàng
-  và mặc định mở bù trừ tối ưu để dễ xem trên điện thoại dọc.
+  và mặc định mở bù trừ tối ưu để dễ xem trên điện thoại dọc; có nút “Gửi Zalo”
+  tự chụp 1 ảnh tổng hợp kết quả và bù trừ tối ưu để chia sẻ trực tiếp qua
+  Share Sheet trên di động hoặc copy/tải ảnh trên máy tính.
 - Danh sách buổi chơi mặc định chỉ hiện các buổi nhập tay; các buổi tính điểm
   tự động lưu từ `/danhloc` được gom vào một mục thu gọn ở dưới cùng và mở
   rộng khi bấm vào. Mỗi buổi chơi đều có nút xóa riêng, yêu cầu xác nhận và
