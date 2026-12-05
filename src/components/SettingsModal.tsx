@@ -68,7 +68,7 @@ type Props = {
   seasons: Season[];
   config: Record<string, string>;
   playerSeasonSettings?: StoredPlayerSeasonSetting[];
-  onDataChanged?: (parts?: AppCachePart[]) => void;
+  onDataChanged?: (parts?: AppCachePart[]) => void | Promise<unknown>;
 };
 
 const tabs = [
@@ -204,12 +204,20 @@ export function SettingsModal({ open, onClose, canEdit, onUnlock, onLock, player
   const [draftMap, setDraftMap] = useState<Record<string, PlayerSeasonDraftItem>>({});
   const [showDiscardDialog, setShowDiscardDialog] = useState(false);
   const [pendingExit, setPendingExit] = useState<ExitAction | null>(null);
-
-  const [selectedConfigSeason, setSelectedConfigSeason] = useState<string>(
-    getGlobalSelectedSeason(config.active_season || '') || config.active_season || ''
-  );
+  const [newPlayerName, setNewPlayerName] = useState('');
 
   const activeSeasonVal = config.active_season || '';
+
+  const resolveSeasonSelection = useCallback((preferred?: string | null) => {
+    const names = seasons.map(s => s.name);
+    if (preferred && names.includes(preferred)) return preferred;
+    const globalSeason = getGlobalSelectedSeason(activeSeasonVal);
+    if (globalSeason && names.includes(globalSeason)) return globalSeason;
+    if (activeSeasonVal && names.includes(activeSeasonVal)) return activeSeasonVal;
+    return names[0] || activeSeasonVal;
+  }, [seasons, activeSeasonVal]);
+
+  const [selectedConfigSeason, setSelectedConfigSeason] = useState<string>(() => resolveSeasonSelection());
 
   useEffect(() => {
     if (!isGlobalSeasonSet() && activeSeasonVal) {
@@ -218,10 +226,21 @@ export function SettingsModal({ open, onClose, canEdit, onUnlock, onLock, player
     }
   }, [activeSeasonVal]);
 
-  const handleConfigSeasonChange = (season: string) => {
+  useEffect(() => {
+    if (seasons.length > 0 && !seasons.some(s => s.name === selectedConfigSeason)) {
+      const id = window.setTimeout(() => {
+        setSelectedConfigSeason(resolveSeasonSelection());
+        setDraftMap({});
+      }, 0);
+      return () => window.clearTimeout(id);
+    }
+  }, [seasons, selectedConfigSeason, resolveSeasonSelection]);
+
+  const handleConfigSeasonChange = useCallback((season: string) => {
     setSelectedConfigSeason(season);
     setGlobalSelectedSeason(season);
-  };
+    setDraftMap({});
+  }, []);
 
   const hallEntries = useMemo(
     () => buildHallOfFameEntries(
@@ -235,7 +254,7 @@ export function SettingsModal({ open, onClose, canEdit, onUnlock, onLock, player
     [players, matches, seasons, config.active_season, config.lose_money, playerSeasonSettings],
   );
 
-  // Reset tab when modal opens
+  // Reset modal state when modal opens
   useEffect(() => {
     if (!open) return;
 
@@ -245,14 +264,23 @@ export function SettingsModal({ open, onClose, canEdit, onUnlock, onLock, player
       setDraftMap({});
       setShowDiscardDialog(false);
       setPendingExit(null);
+      setDeleteTarget(null);
+      setDeleteSeasonTarget(null);
+      setNewPlayerName('');
+      setSelectedConfigSeason(resolveSeasonSelection());
     }, 0);
 
     return () => window.clearTimeout(resetId);
-  }, [open, canEdit]);
+  }, [open, canEdit, resolveSeasonSelection]);
 
   const baseSeasonPlayers = useMemo(
     () => applyPlayerSeasonSettings(players, selectedConfigSeason, playerSeasonSettings, matches),
     [players, selectedConfigSeason, playerSeasonSettings, matches],
+  );
+
+  const basePlayerById = useMemo(
+    () => new Map(baseSeasonPlayers.filter(p => p.id).map(p => [p.id!, p])),
+    [baseSeasonPlayers],
   );
 
   const dirtyUpdates = useMemo(() => {
@@ -287,30 +315,51 @@ export function SettingsModal({ open, onClose, canEdit, onUnlock, onLock, player
 
   const isDirty = dirtyUpdates.length > 0;
 
+  const updateDraftField = useCallback(
+    (playerId: string, field: keyof PlayerSeasonDraftItem, value: boolean) => {
+      if (isGuestId(playerId)) return;
+      setFeedback(prev => (prev?.target === 'save-season-settings' ? null : prev));
+      const basePlayer = basePlayerById.get(playerId);
+      setDraftMap(prev => {
+        const nextEntry: PlayerSeasonDraftItem = { ...(prev[playerId] || {}) };
+        const baseValue = basePlayer
+          ? field === 'active'
+            ? basePlayer.active !== false
+            : field === 'pay_fine'
+              ? basePlayer.pay_fine !== false
+              : field === 'hidden'
+                ? basePlayer.hidden === true
+                : !!basePlayer.deleted_at
+          : undefined;
+
+        if (baseValue !== undefined && value === baseValue) {
+          delete nextEntry[field];
+        } else {
+          nextEntry[field] = value;
+        }
+
+        if (Object.keys(nextEntry).length === 0) {
+          if (!(playerId in prev)) return prev;
+          const rest = { ...prev };
+          delete rest[playerId];
+          return rest;
+        }
+
+        return {
+          ...prev,
+          [playerId]: nextEntry,
+        };
+      });
+    },
+    [basePlayerById],
+  );
+
   const handleToggleDraft = (playerId: string, field: 'active' | 'pay_fine' | 'hidden', value: boolean) => {
-    setDraftMap(prev => {
-      const existing = prev[playerId] || {};
-      return {
-        ...prev,
-        [playerId]: {
-          ...existing,
-          [field]: value,
-        },
-      };
-    });
+    updateDraftField(playerId, field, value);
   };
 
   const handleToggleDeletedDraft = (playerId: string, deleted: boolean) => {
-    setDraftMap(prev => {
-      const existing = prev[playerId] || {};
-      return {
-        ...prev,
-        [playerId]: {
-          ...existing,
-          deleted,
-        },
-      };
-    });
+    updateDraftField(playerId, 'deleted', deleted);
   };
 
   const handleSaveSeasonSettings = async (): Promise<boolean> => {
@@ -318,6 +367,7 @@ export function SettingsModal({ open, onClose, canEdit, onUnlock, onLock, player
     setFeedback({ target: 'save-season-settings', type: 'saving', text: 'Đang lưu...' });
     setIsSaving(true);
     try {
+      const savedCount = dirtyUpdates.length;
       const res = await savePlayerSeasonSettingsBatchAction(selectedConfigSeason, dirtyUpdates);
       const error = actionError(res);
       if (error) {
@@ -326,9 +376,9 @@ export function SettingsModal({ open, onClose, canEdit, onUnlock, onLock, player
         return false;
       }
 
-      setFeedback({ target: 'save-season-settings', type: 'success', text: `Đã lưu (${dirtyUpdates.length})` });
-      setDraftMap({});
       await onDataChanged?.(['playerSeasonSettings']);
+      setDraftMap({});
+      setFeedback({ target: 'save-season-settings', type: 'success', text: `Đã lưu (${savedCount})` });
       startTransition(() => {
         router.refresh();
         setIsSaving(false);
@@ -349,16 +399,17 @@ export function SettingsModal({ open, onClose, canEdit, onUnlock, onLock, player
     } else if (action.type === 'season') {
       handleConfigSeasonChange(action.season);
     }
-  }, [onClose]);
+  }, [onClose, handleConfigSeasonChange]);
 
   const requestExit = useCallback((action: ExitAction) => {
+    if (isPending) return;
     if (isDirty) {
       setPendingExit(action);
       setShowDiscardDialog(true);
       return;
     }
     executeExitAction(action);
-  }, [isDirty, executeExitAction]);
+  }, [isPending, isDirty, executeExitAction]);
 
   const handleConfirmDiscard = () => {
     setDraftMap({});
@@ -408,15 +459,24 @@ export function SettingsModal({ open, onClose, canEdit, onUnlock, onLock, player
   }, [open, deleteTarget, deleteSeasonTarget, showDiscardDialog, requestExit]);
 
   const swipeHandlers = useSwipeable({
-    onSwipedDown: () => requestExit({ type: 'close' }),
+    onSwipedDown: () => {
+      if (deleteTarget || deleteSeasonTarget || showDiscardDialog) return;
+      requestExit({ type: 'close' });
+    },
     preventScrollOnSwipe: false,
-    trackMouse: true
+    trackMouse: false,
   });
 
   if (!open) return null;
 
-  const submit = async (action: (fd: FormData) => Promise<ActionResult>, formData: FormData, target: string, successText = 'Da luu', changedParts?: AppCachePart[]) => {
-    if (isPending) return;
+  const submit = async (
+    action: (fd: FormData) => Promise<ActionResult>,
+    formData: FormData,
+    target: string,
+    successText = 'Đã lưu',
+    changedParts?: AppCachePart[],
+  ): Promise<boolean> => {
+    if (isPending) return false;
     setFeedback({ target, type: 'saving', text: 'Đang lưu...' });
     setIsSaving(true);
     try {
@@ -425,7 +485,7 @@ export function SettingsModal({ open, onClose, canEdit, onUnlock, onLock, player
       if (error) {
         setFeedback({ target, type: 'error', text: error });
         setIsSaving(false);
-        return;
+        return false;
       }
 
       setFeedback({ target, type: 'success', text: successText });
@@ -434,13 +494,21 @@ export function SettingsModal({ open, onClose, canEdit, onUnlock, onLock, player
         router.refresh();
         setIsSaving(false);
       });
+      return true;
     } catch {
+      setFeedback({ target, type: 'error', text: 'Lỗi kết nối, vui lòng thử lại' });
       setIsSaving(false);
+      return false;
     }
   };
 
-  const submitDirect = async (action: () => Promise<ActionResult>, target: string, successText = 'Da luu', changedParts?: AppCachePart[]) => {
-    if (isPending) return;
+  const submitDirect = async (
+    action: () => Promise<ActionResult>,
+    target: string,
+    successText = 'Đã lưu',
+    changedParts?: AppCachePart[],
+  ): Promise<boolean> => {
+    if (isPending) return false;
     setFeedback({ target, type: 'saving', text: 'Đang lưu...' });
     setIsSaving(true);
     try {
@@ -449,7 +517,7 @@ export function SettingsModal({ open, onClose, canEdit, onUnlock, onLock, player
       if (error) {
         setFeedback({ target, type: 'error', text: error });
         setIsSaving(false);
-        return;
+        return false;
       }
       setFeedback({ target, type: 'success', text: successText });
       await onDataChanged?.(changedParts);
@@ -457,8 +525,11 @@ export function SettingsModal({ open, onClose, canEdit, onUnlock, onLock, player
         router.refresh();
         setIsSaving(false);
       });
+      return true;
     } catch {
+      setFeedback({ target, type: 'error', text: 'Lỗi kết nối, vui lòng thử lại' });
       setIsSaving(false);
+      return false;
     }
   };
 
@@ -517,6 +588,7 @@ export function SettingsModal({ open, onClose, canEdit, onUnlock, onLock, player
         setIsSaving(false);
       });
     } catch {
+      setFeedback({ target, type: 'error', text: 'Không xóa được ảnh.' });
       setIsSaving(false);
     }
   };
@@ -532,20 +604,27 @@ export function SettingsModal({ open, onClose, canEdit, onUnlock, onLock, player
         className="absolute inset-0 bg-black/70 backdrop-blur-md animate-in fade-in duration-300"
         onClick={() => requestExit({ type: 'close' })}
       />
-      <div 
-        {...swipeHandlers}
+      <div
         className="relative w-full sm:max-w-4xl h-[92vh] sm:h-[640px] sm:rounded-3xl rounded-t-[2.5rem] border border-slate-500/25 bg-[#142034] shadow-[0_28px_90px_rgba(0,0,0,0.42)] overflow-hidden flex flex-col animate-in slide-in-from-bottom-10 duration-300"
       >
-        <div className="flex items-center justify-between px-6 py-3.5 sm:py-5 border-b border-slate-500/25 shrink-0">
-          <div>
-            <h2 className="text-lg sm:text-xl font-black text-white tracking-tight">Cài đặt</h2>
-            <p className="text-[9px] sm:text-[10px] font-bold text-slate-300/70 uppercase tracking-widest mt-0.5">
-              {canEdit ? 'Đang có quyền chỉnh sửa' : 'Nhập mật khẩu để mở khóa'}
-            </p>
+        <div
+          {...swipeHandlers}
+          className="flex flex-col border-b border-slate-500/25 shrink-0 touch-pan-y"
+        >
+          <div className="sm:hidden flex justify-center pt-2.5 pb-0.5">
+            <span className="h-1 w-10 rounded-full bg-white/20" aria-hidden="true" />
           </div>
-          <motion.button whileTap={{ scale: 0.9 }} onClick={() => requestExit({ type: 'close' })} className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl bg-white/[0.07] hover:bg-white/[0.12] flex items-center justify-center text-slate-300/80 transition-all">
-            <X className="w-5 h-5" />
-          </motion.button>
+          <div className="flex items-center justify-between px-6 py-3 sm:py-5">
+            <div>
+              <h2 className="text-lg sm:text-xl font-black text-white tracking-tight">Cài đặt</h2>
+              <p className="text-[9px] sm:text-[10px] font-bold text-slate-300/70 uppercase tracking-widest mt-0.5">
+                {canEdit ? 'Đang có quyền chỉnh sửa' : 'Nhập mật khẩu để mở khóa'}
+              </p>
+            </div>
+            <motion.button whileTap={{ scale: 0.9 }} onClick={() => requestExit({ type: 'close' })} aria-label="Đóng cài đặt" className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl bg-white/[0.07] hover:bg-white/[0.12] flex items-center justify-center text-slate-300/80 transition-all">
+              <X className="w-5 h-5" />
+            </motion.button>
+          </div>
         </div>
 
         <div className="flex-1 min-h-0 flex flex-col sm:grid sm:grid-cols-[220px_1fr]">
@@ -556,7 +635,11 @@ export function SettingsModal({ open, onClose, canEdit, onUnlock, onLock, player
                 <motion.button
                   whileTap={{ scale: 0.95 }}
                   key={id}
-                  onClick={() => requestExit({ type: 'tab', tab: id })}
+                  onClick={() => {
+                    if (id !== activeTab) {
+                      requestExit({ type: 'tab', tab: id });
+                    }
+                  }}
                   className={cn(
                     'flex items-center gap-2 sm:gap-3 px-3 sm:px-4 py-2 sm:py-4 rounded-xl sm:rounded-2xl text-[9px] sm:text-[10px] font-black uppercase tracking-[0.15em] sm:tracking-[0.2em] transition-all',
                     activeTab === id 
@@ -564,7 +647,7 @@ export function SettingsModal({ open, onClose, canEdit, onUnlock, onLock, player
                       : 'text-slate-300/70 hover:text-white hover:bg-white/[0.08]',
                   )}
                 >
-                  <Icon className={cn("w-3.5 h-3.5 sm:w-4 h-4", activeTab === id ? "opacity-100" : "opacity-40")} />
+                  <Icon className={cn("w-3.5 h-3.5 sm:w-4 sm:h-4", activeTab === id ? "opacity-100" : "opacity-40")} />
                   <span className="truncate">{label}</span>
                 </motion.button>
               ))}
@@ -682,40 +765,57 @@ export function SettingsModal({ open, onClose, canEdit, onUnlock, onLock, player
                   <div className="space-y-2">
                     <div className="text-[10px] font-black text-slate-300/65 uppercase tracking-[0.2em] px-1">Thêm thành viên</div>
                     <form
-                      action={(fd) => {
+                      action={async (fd) => {
                         if (isDirty) {
                           setFeedback({ target: 'add-player', type: 'error', text: 'Vui lòng lưu cài đặt trước khi thêm' });
                           return;
                         }
-                        submit(addPlayerAction, fd, 'add-player', 'Đã thêm', ['players', 'playerSeasonSettings']);
+                        const ok = await submit(addPlayerAction, fd, 'add-player', 'Đã thêm', ['players', 'playerSeasonSettings']);
+                        if (ok) setNewPlayerName('');
                       }}
                       className="flex gap-2"
                     >
                       <input type="hidden" name="season" value={selectedConfigSeason} />
-                      <input name="name" placeholder="Tên thành viên..." className="flex-1 rounded-xl bg-[#0f1a2c] border border-slate-500/25 px-4 py-2.5 text-sm text-white outline-none focus:border-primary/50 transition-all" />
-                      <button disabled={isPending} className="rounded-xl bg-primary px-5 py-2.5 text-[10px] font-black text-black uppercase tracking-widest active:scale-95 transition-all">Thêm</button>
+                      <input
+                        name="name"
+                        value={newPlayerName}
+                        onChange={(e) => setNewPlayerName(e.target.value)}
+                        placeholder="Tên thành viên..."
+                        className="flex-1 min-w-0 rounded-xl bg-[#0f1a2c] border border-slate-500/25 px-4 py-2.5 text-sm text-white outline-none focus:border-primary/50 transition-all"
+                      />
+                      <button disabled={isPending} className="shrink-0 rounded-xl bg-primary px-5 py-2.5 text-[10px] font-black text-black uppercase tracking-widest active:scale-95 transition-all disabled:opacity-50">Thêm</button>
                     </form>
                     <InlineFeedback feedback={feedback} target="add-player" />
                   </div>
 
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between px-1">
-                      <div className="flex items-center gap-2">
+                  <div className="space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                      <div className="flex items-center gap-2 min-w-0">
                         <div className="text-[10px] font-black text-slate-300/65 uppercase tracking-[0.2em]">Danh sách thành viên</div>
                         {isDirty && (
-                          <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 text-[9px] font-bold">
+                          <span className="shrink-0 px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 text-[10px] font-bold">
                             {dirtyUpdates.length} chưa lưu
                           </span>
                         )}
                       </div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <InlineFeedback feedback={feedback} target="save-season-settings" />
+                        {isDirty && (
+                          <button
+                            type="button"
+                            disabled={isPending}
+                            onClick={() => setDraftMap({})}
+                            className="px-2.5 py-1.5 rounded-xl text-[11px] font-bold text-slate-300/75 hover:text-white hover:bg-white/[0.06] transition-all disabled:opacity-50"
+                          >
+                            Hủy
+                          </button>
+                        )}
                         <button
                           type="button"
                           disabled={!isDirty || isPending}
                           onClick={handleSaveSeasonSettings}
                           className={cn(
-                            "flex items-center gap-1.5 px-3 sm:px-4 py-1.5 sm:py-2 rounded-xl text-xs font-black uppercase tracking-wider transition-all",
+                            "flex items-center gap-1.5 px-3 sm:px-4 py-1.5 sm:py-2 rounded-xl text-xs font-black uppercase tracking-wider transition-all shrink-0",
                             isDirty
                               ? "bg-primary text-black shadow-lg shadow-primary/25 hover:brightness-110 active:scale-95"
                               : "bg-white/[0.05] text-slate-400/60 border border-white/5 opacity-50 cursor-not-allowed"
@@ -727,7 +827,7 @@ export function SettingsModal({ open, onClose, canEdit, onUnlock, onLock, player
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-1 gap-1" key={selectedConfigSeason}>
+                    <div className="grid grid-cols-1 gap-2" key={selectedConfigSeason}>
                       {baseSeasonPlayers
                         .slice()
                         .sort((a, b) => {
@@ -739,9 +839,9 @@ export function SettingsModal({ open, onClose, canEdit, onUnlock, onLock, player
                           const isGuest = isGuestId(p.id);
                           const draft = draftMap[p.id];
                           const isDeleted = draft?.deleted !== undefined ? draft.deleted! : !!p.deleted_at;
-                          const isActive = draft?.active !== undefined ? draft.active! : p.active !== false;
-                          const isPayFine = draft?.pay_fine !== undefined ? draft.pay_fine! : p.pay_fine !== false;
-                          const isHidden = draft?.hidden !== undefined ? draft.hidden! : p.hidden === true;
+                          const isActive = isGuest ? true : (draft?.active !== undefined ? draft.active! : p.active !== false);
+                          const isPayFine = isGuest ? false : (draft?.pay_fine !== undefined ? draft.pay_fine! : p.pay_fine !== false);
+                          const isHidden = isGuest ? true : (draft?.hidden !== undefined ? draft.hidden! : p.hidden === true);
 
                           const baseActive = p.active !== false;
                           const basePayFine = p.pay_fine !== false;
@@ -759,108 +859,157 @@ export function SettingsModal({ open, onClose, canEdit, onUnlock, onLock, player
                             <div
                               key={p.id}
                               className={cn(
-                                "group flex flex-wrap items-center gap-2 rounded-xl border p-2 transition-all",
+                                "group rounded-xl border p-2.5 sm:p-3 transition-all",
                                 isPlayerDirty && "ring-1 ring-amber-400/40 border-amber-400/30",
                                 !isDeleted
                                   ? "bg-white/[0.045] border-slate-500/20 hover:bg-white/[0.07]"
-                                  : "bg-black/20 border-slate-500/12 opacity-55"
+                                  : "bg-black/20 border-slate-500/12 opacity-60"
                               )}
                             >
-                              <div className="w-full sm:flex-1 flex items-center gap-2 min-w-0">
-                                <input 
+                              <div className="flex items-center gap-2 min-w-0">
+                                <input
+                                  key={`${p.id}-${p.name}`}
                                   defaultValue={isGuest ? GUEST_NAME : p.name}
                                   disabled={isGuest || isDeleted || isPending}
-                                  onBlur={(e) => {
-                                    if (!isGuest && e.target.value.trim() !== p.name) {
-                                      const fd = new FormData();
-                                      fd.append('id', p.id);
-                                      fd.append('name', e.target.value.trim());
-                                      submit(updatePlayerAction, fd, `player-${p.id}`, 'Đã lưu', ['players', 'playerSeasonSettings']);
+                                  aria-label={`Tên thành viên ${isGuest ? GUEST_NAME : p.name}`}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                      e.preventDefault();
+                                      e.currentTarget.blur();
                                     }
                                   }}
-                                  className="flex-1 bg-transparent px-2 py-0.5 text-sm font-bold text-white outline-none focus:text-primary transition-colors min-w-0 disabled:text-primary disabled:cursor-not-allowed" 
+                                  onBlur={async (e) => {
+                                    const input = e.currentTarget;
+                                    const trimmed = input.value.trim();
+                                    if (isGuest) return;
+                                    if (!trimmed) {
+                                      input.value = p.name;
+                                      return;
+                                    }
+                                    if (trimmed !== p.name) {
+                                      const fd = new FormData();
+                                      fd.append('id', p.id);
+                                      fd.append('name', trimmed);
+                                      const ok = await submit(updatePlayerAction, fd, `player-${p.id}`, 'Đã lưu', ['players', 'playerSeasonSettings']);
+                                      if (!ok) {
+                                        input.value = p.name;
+                                      }
+                                    }
+                                  }}
+                                  className="flex-1 min-w-0 rounded-lg bg-transparent px-2 py-1 text-sm font-bold text-white outline-none focus:bg-white/[0.05] focus:text-primary transition-colors disabled:text-primary disabled:cursor-not-allowed"
                                 />
+
                                 {isDeleted && (
-                                  <span className="text-[10px] text-amber-300/80 font-semibold">
-                                    {p.deleted_at ? 'Đã xoá khỏi mùa' : 'Chờ xoá (chưa lưu)'}
+                                  <span className="shrink-0 rounded-md bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-300">
+                                    {p.deleted_at ? 'Đã xoá khỏi mùa' : 'Chờ xoá'}
                                   </span>
                                 )}
                                 {isPlayerDirty && !isDeleted && (
-                                  <span className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0" title="Có thay đổi chưa lưu" />
+                                  <span className="shrink-0 rounded-md bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-300" title="Có thay đổi chưa lưu">
+                                    Chưa lưu
+                                  </span>
                                 )}
                                 <InlineFeedback feedback={feedback} target={`player-${p.id}`} />
+
+                                {!isGuest && (
+                                  <button
+                                    type="button"
+                                    disabled={isPending}
+                                    title={isDeleted ? 'Khôi phục' : 'Xoá khỏi mùa'}
+                                    aria-label={isDeleted ? `Khôi phục ${p.name}` : `Xoá ${p.name} khỏi mùa`}
+                                    onClick={() => {
+                                      if (isDeleted) {
+                                        handleToggleDeletedDraft(p.id, false);
+                                      } else {
+                                        setDeleteTarget(p);
+                                      }
+                                    }}
+                                    className={cn(
+                                      "shrink-0 min-w-8 px-2.5 h-8 rounded-lg border flex items-center justify-center transition-all",
+                                      isDeleted
+                                        ? "border-emerald-500/25 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20"
+                                        : "border-red-500/15 bg-red-500/5 text-red-300 hover:text-red-200 hover:bg-red-500/15"
+                                    )}
+                                  >
+                                    <span className="text-[11px] font-bold">{isDeleted ? 'Khôi phục' : <Trash2 className="w-3.5 h-3.5" />}</span>
+                                  </button>
+                                )}
                               </div>
-                              
-                              <label className="flex items-center gap-2 px-2 py-1 cursor-pointer hover:bg-white/[0.08] rounded-lg transition-colors shrink-0">
-                                <input 
-                                  type="checkbox" 
-                                  checked={isActive}
-                                  disabled={isDeleted || isPending}
-                                  onChange={(e) => handleToggleDraft(p.id, 'active', e.target.checked)}
-                                  className="w-3.5 h-3.5 rounded border-white/20 bg-white/5 text-primary focus:ring-0 focus:ring-offset-0" 
-                                />
-                                <span className="text-[9px] font-black text-slate-300/65 uppercase tracking-widest">Danh sách chọn</span>
-                              </label>
 
-                              {!isGuest && (
-                                <label className="flex items-center gap-2 px-2 py-1 cursor-pointer hover:bg-white/[0.08] rounded-lg transition-colors shrink-0" title="Phạt tiền">
-                                  <input 
-                                    type="checkbox" 
-                                    checked={isPayFine}
-                                    disabled={isDeleted || isPending}
-                                    onChange={(e) => handleToggleDraft(p.id, 'pay_fine', e.target.checked)}
-                                    className="w-3.5 h-3.5 rounded border-amber-500/20 bg-white/5 text-amber-500 focus:ring-0 focus:ring-offset-0" 
+                              <div className="mt-2 pt-2 border-t border-white/[0.06] flex flex-wrap items-center gap-1.5 sm:gap-2">
+                                <label className={cn(
+                                  "inline-flex items-center gap-2 min-h-[30px] px-2.5 py-1 rounded-lg border text-[11px] font-bold transition-colors select-none",
+                                  isGuest || isDeleted || isPending ? "cursor-not-allowed opacity-60" : "cursor-pointer",
+                                  isActive
+                                    ? "border-primary/30 bg-primary/10 text-primary"
+                                    : "border-white/10 bg-white/[0.03] text-slate-300/75 hover:bg-white/[0.06]"
+                                )}>
+                                  <input
+                                    type="checkbox"
+                                    checked={isActive}
+                                    disabled={isGuest || isDeleted || isPending}
+                                    onChange={(e) => handleToggleDraft(p.id, 'active', e.target.checked)}
+                                    className="w-3.5 h-3.5 rounded border-white/20 bg-white/5 text-primary focus:ring-0 focus:ring-offset-0"
                                   />
-                                  <span className="text-[10px]">Phạt tiền</span>
+                                  <span>Danh sách chọn</span>
+                                  {isGuest && <span className="text-[10px] font-semibold text-slate-400">(Mặc định)</span>}
                                 </label>
-                              )}
 
-                              {!isGuest && (
-                                <label className="flex items-center gap-2 px-2 py-1 cursor-pointer hover:bg-white/[0.08] rounded-lg transition-colors shrink-0" title="Ẩn khỏi BXH">
-                                  <input 
-                                    type="checkbox" 
-                                    checked={isHidden}
-                                    disabled={isDeleted || isPending}
-                                    onChange={(e) => handleToggleDraft(p.id, 'hidden', e.target.checked)}
-                                    className="w-3.5 h-3.5 rounded border-slate-500/20 bg-white/5 text-slate-400 focus:ring-0 focus:ring-offset-0" 
-                                  />
-                                  <span className="text-[10px]">Ẩn BXH</span>
-                                </label>
-                              )}
+                                {!isGuest && (
+                                  <label
+                                    title="Phạt tiền"
+                                    className={cn(
+                                      "inline-flex items-center gap-2 min-h-[30px] px-2.5 py-1 rounded-lg border text-[11px] font-bold transition-colors select-none",
+                                      isDeleted || isPending ? "cursor-not-allowed opacity-50" : "cursor-pointer",
+                                      isPayFine
+                                        ? "border-amber-400/30 bg-amber-400/10 text-amber-200"
+                                        : "border-white/10 bg-white/[0.03] text-slate-300/75 hover:bg-white/[0.06]"
+                                    )}
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      checked={isPayFine}
+                                      disabled={isDeleted || isPending}
+                                      onChange={(e) => handleToggleDraft(p.id, 'pay_fine', e.target.checked)}
+                                      className="w-3.5 h-3.5 rounded border-amber-500/20 bg-white/5 text-amber-500 focus:ring-0 focus:ring-offset-0"
+                                    />
+                                    <span>Phạt tiền</span>
+                                  </label>
+                                )}
 
-                              {!isGuest && (
-                                <button
-                                  type="button"
-                                  disabled={isPending}
-                                  title={isDeleted ? 'Khôi phục' : 'Xoá khỏi mùa'}
-                                  onClick={() => {
-                                    if (isDeleted) {
-                                      handleToggleDeletedDraft(p.id, false);
-                                    } else {
-                                      setDeleteTarget(p);
-                                    }
-                                  }}
-                                  className={cn(
-                                    "min-w-7 px-1.5 h-8 rounded-lg border flex items-center justify-center transition-all shrink-0",
-                                    isDeleted
-                                      ? "border-emerald-500/20 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20"
-                                      : "border-red-500/10 bg-red-500/5 text-red-300 hover:text-red-200 hover:bg-red-500/15"
-                                  )}
-                                >
-                                  <span className="text-[10px] font-bold">{isDeleted ? 'Khôi phục' : <Trash2 className="w-3 h-3" />}</span>
-                                </button>
-                              )}
+                                {!isGuest && (
+                                  <label
+                                    title="Ẩn khỏi BXH"
+                                    className={cn(
+                                      "inline-flex items-center gap-2 min-h-[30px] px-2.5 py-1 rounded-lg border text-[11px] font-bold transition-colors select-none",
+                                      isDeleted || isPending ? "cursor-not-allowed opacity-50" : "cursor-pointer",
+                                      isHidden
+                                        ? "border-sky-400/30 bg-sky-400/10 text-sky-200"
+                                        : "border-white/10 bg-white/[0.03] text-slate-300/75 hover:bg-white/[0.06]"
+                                    )}
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      checked={isHidden}
+                                      disabled={isDeleted || isPending}
+                                      onChange={(e) => handleToggleDraft(p.id, 'hidden', e.target.checked)}
+                                      className="w-3.5 h-3.5 rounded border-slate-500/20 bg-white/5 text-slate-400 focus:ring-0 focus:ring-offset-0"
+                                    />
+                                    <span>Ẩn BXH</span>
+                                  </label>
+                                )}
+                              </div>
                             </div>
                           );
                         })}
                     </div>
 
                     {isDirty && (
-                      <div className="sticky bottom-0 z-20 flex items-center justify-between gap-3 p-3 rounded-2xl bg-[#0b1320]/95 backdrop-blur-md border border-primary/30 shadow-2xl animate-in slide-in-from-bottom-2 duration-200 mt-4">
+                      <div className="sticky bottom-0 z-20 flex flex-wrap items-center justify-between gap-2.5 p-3 rounded-2xl bg-[#0b1320]/95 backdrop-blur-md border border-primary/30 shadow-2xl animate-in slide-in-from-bottom-2 duration-200 mt-4">
                         <div className="flex items-center gap-2 min-w-0">
                           <span className="w-2 h-2 rounded-full bg-amber-400 animate-ping shrink-0" />
                           <span className="text-xs font-bold text-slate-200 truncate">
-                            Có <span className="text-primary font-black">{dirtyUpdates.length}</span> thay đổi chưa lưu ({selectedConfigSeason})
+                            <span className="text-primary font-black">{dirtyUpdates.length}</span> thay đổi chưa lưu ({selectedConfigSeason})
                           </span>
                         </div>
                         <div className="flex items-center gap-2 shrink-0">
@@ -868,7 +1017,7 @@ export function SettingsModal({ open, onClose, canEdit, onUnlock, onLock, player
                             type="button"
                             disabled={isPending}
                             onClick={() => setDraftMap({})}
-                            className="px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider text-slate-400 hover:text-white transition-all"
+                            className="px-3 py-1.5 rounded-xl text-[11px] font-black uppercase tracking-wider text-slate-300 hover:text-white transition-all"
                           >
                             Hủy
                           </button>
@@ -893,7 +1042,7 @@ export function SettingsModal({ open, onClose, canEdit, onUnlock, onLock, player
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div className="space-y-3">
                     <div className="text-[10px] font-black text-slate-300/70 uppercase tracking-[0.2em] px-1">Tạo Season mới</div>
-                    <form action={(fd) => submit(createSeasonAction, fd, 'create-season', 'Đã tạo', ['seasons', 'config', 'playerSeasonSettings'])} className="flex gap-2">
+                    <form action={(fd) => { void submit(createSeasonAction, fd, 'create-season', 'Đã tạo', ['seasons', 'config', 'playerSeasonSettings']); }} className="flex gap-2">
                       <input name="name" placeholder="Tên Season..." className="flex-1 rounded-2xl bg-[#0f1a2c] border border-slate-500/25 px-4 py-3 text-sm text-white outline-none focus:border-primary/50 transition-all" />
                       <button disabled={isPending} className="rounded-2xl bg-primary px-4 py-3 text-[10px] font-black text-black uppercase tracking-widest shadow-lg shadow-primary/10 active:scale-95 transition-all">Tạo</button>
                     </form>
@@ -932,7 +1081,7 @@ export function SettingsModal({ open, onClose, canEdit, onUnlock, onLock, player
 
                         <div className="flex items-center gap-2 shrink-0">
                           {!s.active && (
-                            <form action={(fd) => submit(setActiveSeasonAction, fd, `season-${s.name}`, 'Đã kích hoạt', ['seasons', 'config'])}>
+                            <form action={(fd) => { void submit(setActiveSeasonAction, fd, `season-${s.name}`, 'Đã kích hoạt', ['seasons', 'config']); }}>
                               <input type="hidden" name="name" value={s.name} />
                               <button disabled={isPending} className="rounded-lg bg-white/[0.07] hover:bg-white/[0.12] px-3 py-1.5 text-[9px] font-black text-slate-300/80 hover:text-white uppercase tracking-widest transition-all">
                                 Kích hoạt
@@ -1099,7 +1248,6 @@ export function SettingsModal({ open, onClose, canEdit, onUnlock, onLock, player
                     Đánh dấu xoá
                   </button>
                 </div>
-                <InlineFeedback feedback={feedback} target="delete-player" />
               </div>
             </div>
           </div>
@@ -1162,7 +1310,7 @@ export function SettingsModal({ open, onClose, canEdit, onUnlock, onLock, player
                 <div>
                   <h3 className="text-xl font-black text-white tracking-tight">Xóa Season & Trận?</h3>
                   <p className="mt-2 text-sm font-bold text-slate-300/70 leading-relaxed">
-                    Xóa **{deleteSeasonTarget}** và toàn bộ trận đấu trong season này. Dữ liệu sẽ được backup vào Archive.
+                    Xóa <strong className="text-white">{deleteSeasonTarget}</strong> và toàn bộ trận đấu trong season này. Dữ liệu sẽ được backup vào Archive.
                   </p>
                 </div>
                 <div className="flex gap-3 w-full">
@@ -1191,6 +1339,7 @@ export function SettingsModal({ open, onClose, canEdit, onUnlock, onLock, player
                             setIsSaving(false);
                           });
                         } catch {
+                          setFeedback({ target: 'delete-season', type: 'error', text: 'Lỗi khi xóa Season' });
                           setIsSaving(false);
                         }
                       })();

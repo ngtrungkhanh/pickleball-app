@@ -422,8 +422,6 @@ export function useSharedAppData({
     cacheLoaded,
     isCheckingManifest: syncState === 'checking',
     isSyncingData: syncState === 'syncing',
-    refresh: (parts?: AppCachePart[]) => {
-      void checkManifestAndRefresh({ force: true, allowWhenLocalOnly: fetchIfEmpty, parts });
-    },
+    refresh: (parts?: AppCachePart[]) => checkManifestAndRefresh({ force: true, allowWhenLocalOnly: fetchIfEmpty, parts }),
   };
 }
